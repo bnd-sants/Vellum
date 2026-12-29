@@ -57,6 +57,7 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
           </div>
           <Toggle
             checked={draft.theme.sync_omp}
+            disabled={applyingThemeId !== null}
             onChange={(v) => setSync("sync_omp", v)}
             label="Oh My Posh"
             codeHint="omp.json"
@@ -64,6 +65,7 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
           />
           <Toggle
             checked={draft.theme.sync_bat}
+            disabled={applyingThemeId !== null}
             onChange={(v) => setSync("sync_bat", v)}
             label="bat"
             codeHint="BAT_THEME"
@@ -71,6 +73,7 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
           />
           <Toggle
             checked={draft.theme.sync_fzf}
+            disabled={applyingThemeId !== null}
             onChange={(v) => setSync("sync_fzf", v)}
             label="fzf"
             codeHint="FZF_DEFAULT_OPTS"
@@ -78,6 +81,7 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
           />
           <Toggle
             checked={draft.theme.sync_delta}
+            disabled={applyingThemeId !== null}
             onChange={(v) => setSync("sync_delta", v)}
             label="delta (Git)"
             codeHint=".gitconfig"
@@ -85,6 +89,7 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
           />
           <Toggle
             checked={draft.theme.sync_psreadline}
+            disabled={applyingThemeId !== null}
             onChange={(v) => setSync("sync_psreadline", v)}
             label="PSReadLine"
             codeHint="Colors"

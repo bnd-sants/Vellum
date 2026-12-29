@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import {
+  Activity,
   AlertTriangle,
   Archive,
   BookOpen,
@@ -43,6 +44,7 @@ const NAV_ITEMS: Array<{
   { id: "themes", label: "Temas", subtitle: "Paleta unificada", icon: Palette },
   { id: "cheatsheet", label: "Colinha", subtitle: "Atalhos & ajuda", icon: BookOpen },
   { id: "backup", label: "Backup", subtitle: "Exportar & restaurar", icon: Archive },
+  { id: "diagnostics", label: "Diagnóstico", subtitle: "PATH & módulos", icon: Activity },
 ];
 
 export const Layout: React.FC<LayoutProps> = ({

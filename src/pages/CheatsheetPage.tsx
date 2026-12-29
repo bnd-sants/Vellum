@@ -160,10 +160,11 @@ export const CheatsheetPage: React.FC<CheatsheetPageProps> = ({
           </h3>
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
             <div className="md:col-span-3">
-              <label className="block text-[11.5px] text-muted mb-1">
+              <label htmlFor="cs-new-category" className="block text-[11.5px] text-muted mb-1">
                 Categoria
               </label>
               <input
+                id="cs-new-category"
                 type="text"
                 list="vellum-categories"
                 value={newCategory}
@@ -174,10 +175,11 @@ export const CheatsheetPage: React.FC<CheatsheetPageProps> = ({
               />
             </div>
             <div className="md:col-span-4">
-              <label className="block text-[11.5px] text-muted mb-1">
+              <label htmlFor="cs-new-command" className="block text-[11.5px] text-muted mb-1">
                 Comando / Atalho
               </label>
               <input
+                id="cs-new-command"
                 type="text"
                 value={newCommand}
                 onChange={(e) => setNewCommand(e.target.value)}
@@ -187,10 +189,11 @@ export const CheatsheetPage: React.FC<CheatsheetPageProps> = ({
               />
             </div>
             <div className="md:col-span-5">
-              <label className="block text-[11.5px] text-muted mb-1">
+              <label htmlFor="cs-new-description" className="block text-[11.5px] text-muted mb-1">
                 Descrição
               </label>
               <input
+                id="cs-new-description"
                 type="text"
                 value={newDescription}
                 onChange={(e) => setNewDescription(e.target.value)}

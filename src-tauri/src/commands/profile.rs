@@ -51,9 +51,12 @@ pub async fn apply_all(
     let _guard = state.config_lock.lock().await;
     config_store::validate_config(&config)?;
     let theme = resolve_active_theme(&config)?;
+
+    // Apply profile to disk before persisting vellum.toml so a failed profile write
+    // never leaves the saved config out of sync with the actual PowerShell profile.
+    let mut report = apply_profile(&config, &theme, migrate_replace)?;
     config_store::save_config(&config)?;
 
-    let mut report = apply_profile(&config, &theme, migrate_replace)?;
     let cfg_for_theme = config.clone();
     let theme_for_apply = theme.clone();
     let theme_warnings = tokio::task::spawn_blocking(move || {

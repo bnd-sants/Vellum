@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   ArrowUpCircle,
   CheckCircle2,
@@ -441,16 +442,19 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
 
                   {/* Actions */}
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-border">
-                    <a
-                      href={tool.homepage}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (/^https?:\/\//i.test(tool.homepage)) {
+                          void openUrl(tool.homepage);
+                        }
+                      }}
                       className="inline-flex items-center gap-1 text-[11.5px] text-muted hover:text-accent-2 transition-colors truncate"
-                      title={tool.homepage}
+                      title={`Abrir ${tool.homepage} no navegador`}
                     >
                       <ExternalLink className="w-3 h-3 shrink-0" />
                       <span className="truncate">{tool.github_repo}</span>
-                    </a>
+                    </button>
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {!isInstalled ? (

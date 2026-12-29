@@ -22,9 +22,11 @@ pub async fn apply_theme(state: State<'_, AppState>, theme_id: String) -> AppRes
     let mut cfg = config_store::load_config()?;
     cfg.theme.active_theme_id = theme_id;
     let theme = resolve_active_theme(&cfg)?;
-    config_store::save_config(&cfg)?;
+    config_store::validate_config(&cfg)?;
 
     let mut report = apply_profile(&cfg, &theme, false)?;
+    config_store::save_config(&cfg)?;
+
     let cfg_for_theme = cfg.clone();
     let theme_for_apply = theme.clone();
     let theme_warnings = tokio::task::spawn_blocking(move || {

@@ -24,6 +24,7 @@ import type {
 } from "./lib/types";
 import { BackupPage } from "./pages/BackupPage";
 import { CheatsheetPage } from "./pages/CheatsheetPage";
+import { DiagnosticsPage } from "./pages/DiagnosticsPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { ThemesPage } from "./pages/ThemesPage";
 import { ToolsPage } from "./pages/ToolsPage";
@@ -665,6 +666,8 @@ export const App: React.FC = () => {
             onToast={pushToast}
           />
         )}
+
+        {route === "diagnostics" && <DiagnosticsPage onToast={pushToast} />}
       </Layout>
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

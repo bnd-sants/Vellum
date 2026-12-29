@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { openPath } from "@tauri-apps/plugin-opener";
 import {
   AlertTriangle,
   Archive,
@@ -454,14 +455,31 @@ export const BackupPage: React.FC<BackupPageProps> = ({
               Snapshots criados automaticamente em <code className="font-mono text-[11px]">~/.config/vellum/backups</code> antes de alterações.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onRefreshInspection}
-            className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Atualizar lista</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const dir = await tauriApi.getBackupsDir();
+                  await openPath(dir);
+                } catch (err) {
+                  onToast("error", "Não foi possível abrir a pasta de backups", String(err));
+                }
+              }}
+              className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-accent-2" />
+              <span>Abrir pasta</span>
+            </button>
+            <button
+              type="button"
+              onClick={onRefreshInspection}
+              className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Atualizar lista</span>
+            </button>
+          </div>
         </div>
 
         {backups.length === 0 ? (

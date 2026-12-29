@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ApplyReport,
+  EnvironmentDiagnostics,
   ExternalToolInfo,
   ImportSummary,
   OperationResult,
@@ -91,4 +92,8 @@ export const tauriApi = {
     call<VellumConfig>("import_config_from_file", { path }),
   restoreProfileBackup: (backupPath: string) =>
     call<string>("restore_profile_backup", { backupPath }),
+
+  // Diagnostics
+  getDiagnostics: () => call<EnvironmentDiagnostics>("get_diagnostics"),
+  getBackupsDir: () => call<string>("get_backups_dir"),
 };
