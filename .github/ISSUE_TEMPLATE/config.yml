@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Política de Segurança
+    url: https://github.com/bnd-sants/Vellum/blob/main/SECURITY.md
+    about: Como reportar vulnerabilidades com segurança (não abra issue pública).
+  - name: Guia de Contribuição
+    url: https://github.com/bnd-sants/Vellum/blob/main/CONTRIBUTING.md
+    about: Como configurar o ambiente local e enviar Pull Requests.

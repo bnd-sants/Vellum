@@ -1,0 +1,47 @@
+name: Feature Request
+description: Sugerir uma nova funcionalidade, tema ou novo ToolProvider
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Qual problema isso resolve?
+      placeholder: Eu sempre preciso fazer ... manualmente quando configuro meu PowerShell.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Solução proposta
+      description: Descreva como você imagina a funcionalidade funcionando na UI ou no backend.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Categoria
+      options:
+        - Novo ToolProvider (ex.: GitHub Releases, WinGet, Choco)
+        - Ferramentas / Catálogo de CLIs
+        - Perfil PowerShell
+        - Temas
+        - Atalhos & Colinha
+        - Diagnóstico / Backup
+        - Documentação
+        - Outro
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas consideradas (opcional)
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribuição
+      options:
+        - label: Tenho interesse em enviar uma Pull Request se esta ideia for aprovada/priorizada.
+          required: false

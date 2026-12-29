@@ -1,0 +1,94 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  ApplyReport,
+  ExternalToolInfo,
+  ImportSummary,
+  OperationResult,
+  ProfileInspection,
+  ProviderInfo,
+  ThemePreset,
+  ToolSpec,
+  ToolStatus,
+  VellumConfig,
+} from "./types";
+
+export function formatError(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err instanceof Error) return err.message;
+  if (err && typeof err === "object" && "message" in err) {
+    return String((err as { message: unknown }).message);
+  }
+  return "Ocorreu um erro inesperado ao comunicar com o backend.";
+}
+
+async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(cmd, args);
+  } catch (err) {
+    throw new Error(formatError(err));
+  }
+}
+
+export const tauriApi = {
+  // Providers & Tools
+  listProviders: () => call<ProviderInfo[]>("list_providers"),
+  getCatalog: () => call<ToolSpec[]>("get_catalog"),
+  getExternalTools: () => call<ExternalToolInfo[]>("get_external_tools"),
+  listToolStatuses: (providerId?: string) =>
+    call<ToolStatus[]>("list_tool_statuses", { providerId: providerId ?? null }),
+  checkToolUpdates: (providerId?: string) =>
+    call<ToolStatus[]>("check_tool_updates", { providerId: providerId ?? null }),
+  installTool: (toolId: string, providerId?: string) =>
+    call<OperationResult>("install_tool", {
+      toolId,
+      providerId: providerId ?? null,
+    }),
+  updateTool: (toolId: string, providerId?: string) =>
+    call<OperationResult>("update_tool", {
+      toolId,
+      providerId: providerId ?? null,
+    }),
+  updateAllTools: (providerId?: string) =>
+    call<OperationResult[]>("update_all_tools", {
+      providerId: providerId ?? null,
+    }),
+  uninstallTool: (toolId: string, providerId?: string) =>
+    call<OperationResult>("uninstall_tool", {
+      toolId,
+      providerId: providerId ?? null,
+    }),
+  exportToolManifest: (providerId?: string) =>
+    call<string[]>("export_tool_manifest", { providerId: providerId ?? null }),
+
+  // Config & Profile
+  getConfig: () => call<VellumConfig>("get_config"),
+  saveConfig: (config: VellumConfig) => call<VellumConfig>("save_config", { config }),
+  inspectProfile: () => call<ProfileInspection>("inspect_profile"),
+  previewProfile: (config: VellumConfig) =>
+    call<string>("preview_profile", { config }),
+  applyAll: (config: VellumConfig, migrateReplace: boolean) =>
+    call<ApplyReport>("apply_all", { config, migrateReplace }),
+  importExistingProfile: (path?: string) =>
+    call<ImportSummary>("import_existing_profile", { path: path ?? null }),
+  clearCache: () => call<number>("clear_cache"),
+
+  // Themes
+  listThemes: () => call<ThemePreset[]>("list_themes"),
+  applyTheme: (themeId: string) =>
+    call<ApplyReport>("apply_theme", { themeId }),
+
+  // Backup / Import / Export
+  exportConfig: (format: "toml" | "json") =>
+    call<string>("export_config", { format }),
+  exportConfigToFile: (path: string, format: "toml" | "json") =>
+    call<string>("export_config_to_file", { path, format }),
+  importConfigFromContent: (content: string, formatHint?: "toml" | "json" | null) =>
+    call<VellumConfig>("import_config_from_content", {
+      content,
+      formatHint: formatHint ?? null,
+    }),
+  importConfigFromFile: (path: string) =>
+    call<VellumConfig>("import_config_from_file", { path }),
+  restoreProfileBackup: (backupPath: string) =>
+    call<string>("restore_profile_backup", { backupPath }),
+};

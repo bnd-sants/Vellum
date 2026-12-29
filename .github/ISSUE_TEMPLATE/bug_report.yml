@@ -1,0 +1,74 @@
+name: Bug Report
+description: Relatar um erro, travamento ou comportamento inesperado no Vellum
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por reportar um problema! Lembre-se de que o Vellum está em **desenvolvimento (Alpha)** e **não cole** tokens, senhas ou dados pessoais sensíveis nos logs.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: O que aconteceu?
+      description: Descreva o erro de forma clara e objetiva.
+      placeholder: Ao clicar em Aplicar na tela Perfil PowerShell, ocorreu...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Passos para reproduzir
+      placeholder: |
+        1. Abra o Vellum
+        2. Vá até a tela '...'
+        3. Clique em '...'
+        4. Veja o erro
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Comportamento esperado
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área afetada
+      options:
+        - Ferramentas / ScoopProvider
+        - Perfil PowerShell (gerador / importador)
+        - Temas unificados (OMP / bat / fzf / delta / PSReadLine)
+        - Atalhos & Colinha (ajuda / cheats)
+        - Backup / Exportar / Importar
+        - UI / Layout / Acessibilidade
+        - Build / Compilação
+        - Outro
+    validations:
+      required: true
+
+  - type: textarea
+    id: env
+    attributes:
+      label: Ambiente
+      description: Preencha o máximo que souber.
+      placeholder: |
+        - Versão/commit do Vellum: v0.1.0
+        - Windows: 11 24H2
+        - PowerShell (`pwsh --version`): 7.x
+        - Scoop (`scoop --version`): 0.6.0
+        - Buckets instalados: main, extras
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs ou prints (opcional)
+      description: Cole mensagens de erro do toast, console ou CI.
+      render: text
