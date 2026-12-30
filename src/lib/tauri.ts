@@ -13,6 +13,19 @@ import type {
   VellumConfig,
 } from "./types";
 
+export interface VellumIpcError {
+  code?: string;
+  message: string;
+}
+
+export function getErrorCode(err: unknown): string | null {
+  if (err && typeof err === "object" && "code" in err) {
+    const code = (err as { code?: unknown }).code;
+    return typeof code === "string" ? code : null;
+  }
+  return null;
+}
+
 export function formatError(err: unknown): string {
   if (typeof err === "string") return err;
   if (err instanceof Error) return err.message;

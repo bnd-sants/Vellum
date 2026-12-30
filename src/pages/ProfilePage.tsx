@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
   Check,
@@ -6,13 +7,14 @@ import {
   Code2,
   Copy,
   FileInput,
+  FolderOpen,
   Loader2,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Trash,
-  X,
 } from "lucide-react";
+import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
 import { formatBytes } from "../lib/themeUtils";
 import { tauriApi } from "../lib/tauri";
@@ -83,24 +85,30 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, draft]);
 
-  useEffect(() => {
-    if (!importSummary) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setImportSummary(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [importSummary]);
-
-  const handleImportExisting = async () => {
+  const handleImportExisting = async (customPath?: string) => {
     setImporting(true);
     try {
-      const summary = await tauriApi.importExistingProfile();
+      const summary = await tauriApi.importExistingProfile(customPath);
       setImportSummary(summary);
     } catch (err) {
       onToast("error", "Falha ao importar perfil", err instanceof Error ? err.message : String(err));
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleImportCustomFile = async () => {
+    try {
+      const selected = await open({
+        multiple: false,
+        title: "Selecionar script PowerShell para importar",
+        filters: [{ name: "PowerShell Script", extensions: ["ps1"] }],
+      });
+      if (typeof selected === "string" && selected.trim()) {
+        await handleImportExisting(selected);
+      }
+    } catch (err) {
+      onToast("error", "Não foi possível abrir o seletor de arquivo", String(err));
     }
   };
 
@@ -157,7 +165,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={handleImportExisting}
+            onClick={() => void handleImportExisting()}
             disabled={importing}
             className="v-btn-secondary flex items-center gap-2 px-3.5 py-2 text-[13px]"
           >
@@ -167,6 +175,17 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               <FileInput className="w-3.5 h-3.5 text-accent-2" />
             )}
             <span>Importar do perfil atual</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleImportCustomFile()}
+            disabled={importing}
+            className="v-btn-secondary flex items-center gap-2 px-3.5 py-2 text-[13px]"
+            title="Importar configurações de um backup ou arquivo .ps1"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-accent-2" />
+            <span>Escolher .ps1…</span>
           </button>
 
           <button
@@ -565,134 +584,121 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       )}
 
       {/* Import summary modal */}
-      {importSummary && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 v-backdrop"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="v-card w-full max-w-[560px] shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
-            <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 border-b border-border">
+      <Modal
+        open={importSummary !== null}
+        onClose={() => setImportSummary(null)}
+        title="Resumo da importação do perfil"
+        subtitle={
+          <span className="font-mono text-[11.5px]">
+            {importSummary?.source_path}
+          </span>
+        }
+        maxWidthClass="max-w-[560px]"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setImportSummary(null)}
+              className="v-btn-secondary px-3.5 py-2 text-[13px]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!importSummary) return;
+                onApplyImportSummary(importSummary);
+                setImportSummary(null);
+              }}
+              className="v-btn-primary px-3.5 py-2 text-[13px]"
+            >
+              Aplicar ao rascunho
+            </button>
+          </>
+        }
+      >
+        {importSummary && (
+          <div className="space-y-4 text-[13px]">
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="rounded-xl bg-canvas border border-border p-3">
+                <div className="text-[11px] text-muted">Linhas lidas</div>
+                <div className="font-mono text-[18px] font-bold text-text mt-0.5">
+                  {importSummary.line_count}
+                </div>
+              </div>
+              <div className="rounded-xl bg-canvas border border-border p-3">
+                <div className="text-[11px] text-muted">Recursos</div>
+                <div className="font-mono text-[18px] font-bold text-accent mt-0.5">
+                  {importSummary.detected_features.length}
+                </div>
+              </div>
+              <div className="rounded-xl bg-canvas border border-border p-3">
+                <div className="text-[11px] text-muted">Itens na colinha</div>
+                <div className="font-mono text-[18px] font-bold text-accent-2 mt-0.5">
+                  {importSummary.detected_cheatsheet.length}
+                </div>
+              </div>
+            </div>
+
+            {importSummary.detected_features.length > 0 && (
               <div>
-                <h3 className="text-[16px] font-semibold text-text">
-                  Resumo da importação do perfil
-                </h3>
-                <p className="font-mono text-[11.5px] text-muted mt-0.5 truncate max-w-[440px]">
-                  {importSummary.source_path}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setImportSummary(null)}
-                className="p-1 rounded text-muted hover:text-text"
-                aria-label="Fechar"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="px-5 py-4 space-y-4 overflow-y-auto text-[13px]">
-              <div className="grid grid-cols-3 gap-2.5">
-                <div className="rounded-xl bg-canvas border border-border p-3">
-                  <div className="text-[11px] text-muted">Linhas lidas</div>
-                  <div className="font-mono text-[18px] font-bold text-text mt-0.5">
-                    {importSummary.line_count}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-canvas border border-border p-3">
-                  <div className="text-[11px] text-muted">Recursos</div>
-                  <div className="font-mono text-[18px] font-bold text-accent mt-0.5">
-                    {importSummary.detected_features.length}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-canvas border border-border p-3">
-                  <div className="text-[11px] text-muted">Itens na colinha</div>
-                  <div className="font-mono text-[18px] font-bold text-accent-2 mt-0.5">
-                    {importSummary.detected_cheatsheet.length}
-                  </div>
+                <h4 className="text-[12px] font-semibold text-muted uppercase tracking-wide mb-2">
+                  Recursos detectados
+                </h4>
+                <div className="flex flex-wrap gap-1.5">
+                  {importSummary.detected_features.map((feat) => (
+                    <span
+                      key={feat}
+                      className="v-tint-accent border rounded-full px-2.5 py-0.5 text-[11.5px]"
+                    >
+                      {feat}
+                    </span>
+                  ))}
                 </div>
               </div>
+            )}
 
-              {importSummary.detected_features.length > 0 && (
-                <div>
-                  <h4 className="text-[12px] font-semibold text-muted uppercase tracking-wide mb-2">
-                    Recursos detectados
-                  </h4>
-                  <div className="flex flex-wrap gap-1.5">
-                    {importSummary.detected_features.map((feat) => (
-                      <span
-                        key={feat}
-                        className="v-tint-accent border rounded-full px-2.5 py-0.5 text-[11.5px]"
-                      >
-                        {feat}
-                      </span>
-                    ))}
+            {(importSummary.detected_bat_theme ||
+              importSummary.detected_omp_config_path ||
+              importSummary.detected_cache_dir) && (
+              <div className="rounded-xl bg-canvas border border-border p-3 space-y-1.5 text-[12px] font-mono">
+                {importSummary.detected_bat_theme && (
+                  <div>
+                    <span className="text-muted">BAT_THEME: </span>
+                    <span className="text-text">{importSummary.detected_bat_theme}</span>
                   </div>
-                </div>
-              )}
-
-              {(importSummary.detected_bat_theme ||
-                importSummary.detected_omp_config_path ||
-                importSummary.detected_cache_dir) && (
-                <div className="rounded-xl bg-canvas border border-border p-3 space-y-1.5 text-[12px] font-mono">
-                  {importSummary.detected_bat_theme && (
-                    <div>
-                      <span className="text-muted">BAT_THEME: </span>
-                      <span className="text-text">{importSummary.detected_bat_theme}</span>
-                    </div>
-                  )}
-                  {importSummary.detected_omp_config_path && (
-                    <div className="break-all">
-                      <span className="text-muted">OMP: </span>
-                      <span className="text-text">{importSummary.detected_omp_config_path}</span>
-                    </div>
-                  )}
-                  {importSummary.detected_cache_dir && (
-                    <div className="break-all">
-                      <span className="text-muted">Cache: </span>
-                      <span className="text-text">{importSummary.detected_cache_dir}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {importSummary.warnings.length > 0 && (
-                <div className="v-tint-warning border rounded-xl p-3 space-y-1 text-[12px]">
-                  <div className="font-semibold flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    Avisos
+                )}
+                {importSummary.detected_omp_config_path && (
+                  <div className="break-all">
+                    <span className="text-muted">OMP: </span>
+                    <span className="text-text">{importSummary.detected_omp_config_path}</span>
                   </div>
-                  <ul className="list-disc pl-5 space-y-0.5">
-                    {importSummary.warnings.map((w, idx) => (
-                      <li key={idx}>{w}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
+                )}
+                {importSummary.detected_cache_dir && (
+                  <div className="break-all">
+                    <span className="text-muted">Cache: </span>
+                    <span className="text-text">{importSummary.detected_cache_dir}</span>
+                  </div>
+                )}
+              </div>
+            )}
 
-            <div className="px-5 py-3 bg-canvas border-t border-border flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setImportSummary(null)}
-                className="v-btn-secondary px-3.5 py-2 text-[13px]"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onApplyImportSummary(importSummary);
-                  setImportSummary(null);
-                }}
-                className="v-btn-primary px-3.5 py-2 text-[13px]"
-              >
-                Aplicar ao rascunho
-              </button>
-            </div>
+            {importSummary.warnings.length > 0 && (
+              <div className="v-tint-warning border rounded-xl p-3 space-y-1 text-[12px]">
+                <div className="font-semibold flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  Avisos
+                </div>
+                <ul className="list-disc pl-5 space-y-0.5">
+                  {importSummary.warnings.map((w, idx) => (
+                    <li key={idx}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 };

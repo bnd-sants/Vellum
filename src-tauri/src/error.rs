@@ -1,3 +1,4 @@
+use serde::ser::SerializeStruct;
 use serde::Serialize;
 use thiserror::Error;
 
@@ -73,14 +74,31 @@ impl From<anyhow::Error> for AppError {
     }
 }
 
-/// Serialize as a human-readable string so Tauri IPC errors are directly displayable in the UI.
+/// Serialize as a structured `{ code, message }` object so Tauri IPC clients can both
+/// display a human-readable message and branch on machine-readable error categories.
 impl Serialize for AppError {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
     {
-        serializer.serialize_str(&self.to_string())
+        let mut state = serializer.serialize_struct("AppError", 2)?;
+        state.serialize_field("code", self.code())?;
+        state.serialize_field("message", &self.to_string())?;
+        state.end()
     }
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serializes_as_structured_code_and_message() {
+        let err = AppError::ThemeNotFound("unknown-theme".to_string());
+        let json = serde_json::to_value(&err).unwrap();
+        assert_eq!(json["code"], "theme_not_found");
+        assert!(json["message"].as_str().unwrap().contains("unknown-theme"));
+    }
+}

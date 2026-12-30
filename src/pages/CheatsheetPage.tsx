@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -44,6 +44,17 @@ export const CheatsheetPage: React.FC<CheatsheetPageProps> = ({
   const [editCategory, setEditCategory] = useState("");
   const [editCommand, setEditCommand] = useState("");
   const [editDescription, setEditDescription] = useState("");
+
+  // Stable client-side row keys without mutating persisted CheatsheetItem schema
+  const rowIdSeqRef = useRef(0);
+  const rowIdMapRef = useRef(new WeakMap<CheatsheetItem, number>());
+  const getRowKey = (item: CheatsheetItem): number => {
+    const existing = rowIdMapRef.current.get(item);
+    if (existing !== undefined) return existing;
+    const nextId = ++rowIdSeqRef.current;
+    rowIdMapRef.current.set(item, nextId);
+    return nextId;
+  };
 
   const categories = useMemo(() => {
     const set = new Set<string>(items.map((it) => it.category));
@@ -101,7 +112,10 @@ export const CheatsheetPage: React.FC<CheatsheetPageProps> = ({
     const desc = editDescription.trim();
     if (!cmd || !desc) return;
     const next = [...items];
-    next[editingIndex] = { category: cat, command: cmd, description: desc };
+    const updated = { category: cat, command: cmd, description: desc };
+    const prevKey = getRowKey(items[editingIndex]);
+    rowIdMapRef.current.set(updated, prevKey);
+    next[editingIndex] = updated;
     onChange(next);
     setEditingIndex(null);
   };
@@ -303,7 +317,7 @@ export const CheatsheetPage: React.FC<CheatsheetPageProps> = ({
 
                   if (isEditing) {
                     return (
-                      <tr key={index} className="bg-canvas">
+                      <tr key={getRowKey(item)} className="bg-canvas">
                         <td className="px-3 py-2">
                           <input
                             type="text"
@@ -362,7 +376,7 @@ export const CheatsheetPage: React.FC<CheatsheetPageProps> = ({
 
                   return (
                     <tr
-                      key={index}
+                      key={getRowKey(item)}
                       className="hover:bg-surface-alt transition-colors"
                     >
                       <td className="px-4 py-2.5">
