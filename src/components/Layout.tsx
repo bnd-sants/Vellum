@@ -1,5 +1,6 @@
-import React, { useEffect } from "react";
+import React from "react";
 import {
+  Activity,
   AlertTriangle,
   Archive,
   BookOpen,
@@ -11,8 +12,8 @@ import {
   ShieldCheck,
   TerminalSquare,
   Wrench,
-  X,
 } from "lucide-react";
+import { Modal } from "./Modal";
 import type { AppRoute, ProfileInspection } from "../lib/types";
 
 interface LayoutProps {
@@ -43,6 +44,7 @@ const NAV_ITEMS: Array<{
   { id: "themes", label: "Temas", subtitle: "Paleta unificada", icon: Palette },
   { id: "cheatsheet", label: "Colinha", subtitle: "Atalhos & ajuda", icon: BookOpen },
   { id: "backup", label: "Backup", subtitle: "Exportar & restaurar", icon: Archive },
+  { id: "diagnostics", label: "Diagnóstico", subtitle: "PATH & módulos", icon: Activity },
 ];
 
 export const Layout: React.FC<LayoutProps> = ({
@@ -61,15 +63,6 @@ export const Layout: React.FC<LayoutProps> = ({
   onConfirmLegacyApply,
   children,
 }) => {
-  useEffect(() => {
-    if (!showLegacyModal) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseLegacyModal();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showLegacyModal, onCloseLegacyModal]);
-
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-canvas text-text">
       {/* Sidebar fixa */}
@@ -244,105 +237,79 @@ export const Layout: React.FC<LayoutProps> = ({
       </main>
 
       {/* Modal de confirmação de migração de perfil legado */}
-      {showLegacyModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 v-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="legacy-modal-title"
-        >
-          <div className="v-card w-full max-w-[520px] shadow-2xl overflow-hidden">
-            <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 border-b border-border">
-              <div className="flex items-center gap-2.5">
-                <div className="v-tint-warning border p-2 rounded-xl">
-                  <AlertTriangle className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2
-                    id="legacy-modal-title"
-                    className="text-[16px] font-semibold text-text"
-                  >
-                    Perfil PowerShell existente detectado
-                  </h2>
-                  <p className="text-[12px] text-muted mt-0.5">
-                    Escolha como integrar o Vellum com segurança
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onCloseLegacyModal}
-                className="p-1 rounded-lg text-muted hover:text-text hover:bg-surface-alt transition-colors"
-                aria-label="Fechar modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      <Modal
+        open={showLegacyModal}
+        onClose={onCloseLegacyModal}
+        title="Perfil PowerShell existente detectado"
+        subtitle="Escolha como integrar o Vellum com segurança"
+        maxWidthClass="max-w-[520px]"
+        leading={
+          <div className="v-tint-warning border p-2 rounded-xl shrink-0">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+        }
+        footer={
+          <button
+            type="button"
+            onClick={onCloseLegacyModal}
+            className="v-btn-secondary px-3.5 py-2 text-[13px]"
+          >
+            Cancelar
+          </button>
+        }
+      >
+        <div className="space-y-3 text-[13px] leading-relaxed text-text">
+          <p className="text-muted">
+            Seu arquivo{" "}
+            <code className="font-mono text-[12px] text-accent-2 bg-canvas px-1.5 py-0.5 rounded border border-border">
+              Microsoft.PowerShell_profile.ps1
+            </code>{" "}
+            possui conteúdo manual ({inspection?.line_count ?? 0} linhas) e ainda
+            não usa o loader gerenciado do Vellum. Um{" "}
+            <strong className="text-text">backup automático</strong> será criado
+            antes de qualquer alteração.
+          </p>
 
-            <div className="px-5 py-4 space-y-3 text-[13px] leading-relaxed text-text">
-              <p className="text-muted">
-                Seu arquivo{" "}
-                <code className="font-mono text-[12px] text-accent-2 bg-canvas px-1.5 py-0.5 rounded border border-border">
-                  Microsoft.PowerShell_profile.ps1
-                </code>{" "}
-                possui conteúdo manual ({inspection?.line_count ?? 0} linhas) e ainda
-                não usa o loader gerenciado do Vellum. Um{" "}
-                <strong className="text-text">backup automático</strong> será criado
-                antes de qualquer alteração.
+          <div className="grid grid-cols-1 gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => onConfirmLegacyApply(true)}
+              className="text-left rounded-xl border border-border bg-canvas hover:border-accent p-3.5 transition-colors"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-text">
+                  Substituir pelo loader limpo (recomendado)
+                </span>
+                <span className="v-tint-accent border rounded-full px-2 py-0.5 text-[10.5px] font-medium">
+                  Mais limpo
+                </span>
+              </div>
+              <p className="text-[12px] text-muted mt-1">
+                Faz backup do perfil atual e deixa apenas 1 linha carregando{" "}
+                <code className="font-mono text-[11px]">vellum-generated.ps1</code>,
+                evitando aliases e inicializações duplicadas.
               </p>
+            </button>
 
-              <div className="grid grid-cols-1 gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => onConfirmLegacyApply(true)}
-                  className="text-left rounded-xl border border-border bg-canvas hover:border-accent p-3.5 transition-colors"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-text">
-                      Substituir pelo loader limpo (recomendado)
-                    </span>
-                    <span className="v-tint-accent border rounded-full px-2 py-0.5 text-[10.5px] font-medium">
-                      Mais limpo
-                    </span>
-                  </div>
-                  <p className="text-[12px] text-muted mt-1">
-                    Faz backup do perfil atual e deixa apenas 1 linha carregando{" "}
-                    <code className="font-mono text-[11px]">vellum-generated.ps1</code>,
-                    evitando aliases e inicializações duplicadas.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onConfirmLegacyApply(false)}
-                  className="text-left rounded-xl border border-border bg-canvas hover:border-accent-2 p-3.5 transition-colors"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-text">
-                      Preservar conteúdo atual e anexar loader
-                    </span>
-                    <span className="text-[11px] text-muted">Conservador</span>
-                  </div>
-                  <p className="text-[12px] text-muted mt-1">
-                    Mantém suas linhas existentes e adiciona a linha do Vellum ao final.
-                    Pode causar duplicação caso você já tenha configurado os mesmos aliases.
-                  </p>
-                </button>
+            <button
+              type="button"
+              onClick={() => onConfirmLegacyApply(false)}
+              className="text-left rounded-xl border border-border bg-canvas hover:border-accent-2 p-3.5 transition-colors"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-text">
+                  Preservar conteúdo atual e anexar loader
+                </span>
+                <span className="text-[11px] text-muted">Conservador</span>
               </div>
-            </div>
-
-            <div className="px-5 py-3 bg-canvas border-t border-border flex justify-end">
-              <button
-                type="button"
-                onClick={onCloseLegacyModal}
-                className="v-btn-secondary px-3.5 py-2 text-[13px]"
-              >
-                Cancelar
-              </button>
-            </div>
+              <p className="text-[12px] text-muted mt-1">
+                Mantém suas linhas existentes e adiciona a linha do Vellum ao final.
+                Pode causar duplicação caso você já tenha configurado os mesmos aliases.
+              </p>
+            </button>
           </div>
         </div>
-      )}
+      </Modal>
     </div>
   );
 };

@@ -212,4 +212,27 @@ export interface ImportSummary {
   warnings: string[];
 }
 
-export type AppRoute = "tools" | "profile" | "themes" | "cheatsheet" | "backup";
+export interface DiagnosticCheck {
+  id: string;
+  label: string;
+  status: "ok" | "warning" | "error";
+  detail: string;
+}
+
+export interface EnvironmentDiagnostics {
+  checks: DiagnosticCheck[];
+  orphaned_path_entries: string[];
+  scoop_shims_dir: string;
+  scoop_shims_in_path: boolean;
+  pwsh_version: string | null;
+  installed_ps_modules: string[];
+  backups_dir: string;
+}
+
+export type AppRoute =
+  | "tools"
+  | "profile"
+  | "themes"
+  | "cheatsheet"
+  | "backup"
+  | "diagnostics";

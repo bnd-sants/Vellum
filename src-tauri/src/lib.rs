@@ -27,6 +27,7 @@ impl Default for AppState {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             // Tools
@@ -57,6 +58,9 @@ pub fn run() {
             commands::backup::import_config_from_content,
             commands::backup::import_config_from_file,
             commands::backup::restore_profile_backup,
+            // Diagnostics
+            commands::diagnostics::get_diagnostics,
+            commands::diagnostics::get_backups_dir,
         ])
         .run(tauri::generate_context!())
         .expect("Erro ao executar o aplicativo Vellum");

@@ -1,20 +1,13 @@
 use std::collections::HashSet;
-use std::fs::{self, File};
-use std::io::{ErrorKind, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::error::{AppError, AppResult};
 use crate::model::config::{VellumConfig, CURRENT_SCHEMA_VERSION};
 use crate::model::theme::builtin_themes;
+use crate::services::fs_util::atomic_write_utf8;
 
 const CONFIG_FILENAME: &str = "vellum.toml";
-const RENAME_MAX_ATTEMPTS: usize = 4;
-const RENAME_BACKOFF_MS: u64 = 25;
-
-static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Base Vellum directory: `~/.config/vellum` (explicitly under home dir, even on Windows).
 pub fn vellum_dir() -> AppResult<PathBuf> {
@@ -121,6 +114,7 @@ pub fn validate_config(cfg: &VellumConfig) -> AppResult<()> {
         }
     }
 
+    let builtins = builtin_themes();
     let mut custom_theme_ids: HashSet<&str> =
         HashSet::with_capacity(cfg.theme.custom_themes.len());
     for custom in &cfg.theme.custom_themes {
@@ -130,6 +124,11 @@ pub fn validate_config(cfg: &VellumConfig) -> AppResult<()> {
                 "Um tema em 'theme.custom_themes' está com 'id' vazio.".to_string(),
             ));
         }
+        if builtins.iter().any(|b| b.id == id) {
+            return Err(AppError::Validation(format!(
+                "O tema customizado '{id}' conflita com um tema embutido de mesmo ID."
+            )));
+        }
         if !custom_theme_ids.insert(id) {
             return Err(AppError::Validation(format!(
                 "A lista 'theme.custom_themes' contém 'id' duplicado: '{id}'."
@@ -138,8 +137,8 @@ pub fn validate_config(cfg: &VellumConfig) -> AppResult<()> {
     }
 
     let active_theme_id = cfg.theme.active_theme_id.trim();
-    let theme_exists = builtin_themes().iter().any(|t| t.id == active_theme_id)
-        || custom_theme_ids.contains(active_theme_id);
+    let theme_exists =
+        builtins.iter().any(|t| t.id == active_theme_id) || custom_theme_ids.contains(active_theme_id);
     if !theme_exists {
         return Err(AppError::ThemeNotFound(active_theme_id.to_string()));
     }
@@ -183,74 +182,14 @@ pub fn load_config_from_path(path: &Path) -> AppResult<VellumConfig> {
 /// Atomically writes `cfg` as pretty TOML to `path` via a sibling temp file + rename.
 pub fn save_config_to_path(path: &Path, cfg: &VellumConfig) -> AppResult<()> {
     validate_config(cfg)?;
-
-    let parent = path.parent().ok_or_else(|| {
-        AppError::Validation(format!(
+    if path.parent().is_none() {
+        return Err(AppError::Validation(format!(
             "Caminho de configuração sem diretório pai: {}",
             path.display()
-        ))
-    })?;
-    if !parent.as_os_str().is_empty() {
-        fs::create_dir_all(parent)?;
+        )));
     }
-
     let serialized = toml::to_string_pretty(cfg)?;
-
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id();
-    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(CONFIG_FILENAME);
-    let tmp_name = format!(".{file_name}.{pid}.{nanos}.{seq}.tmp");
-    let tmp_path = if parent.as_os_str().is_empty() {
-        PathBuf::from(tmp_name)
-    } else {
-        parent.join(tmp_name)
-    };
-
-    let write_result = (|| -> std::io::Result<()> {
-        let mut tmp_file = File::create(&tmp_path)?;
-        tmp_file.write_all(serialized.as_bytes())?;
-        tmp_file.sync_all()?;
-        Ok(())
-    })();
-
-    if let Err(err) = write_result {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err.into());
-    }
-
-    let mut last_err: Option<std::io::Error> = None;
-    for attempt in 0..RENAME_MAX_ATTEMPTS {
-        match fs::rename(&tmp_path, path) {
-            Ok(()) => {
-                last_err = None;
-                break;
-            }
-            Err(err) => {
-                let retryable = err.kind() == ErrorKind::PermissionDenied
-                    || matches!(err.raw_os_error(), Some(5) | Some(32) | Some(33));
-                last_err = Some(err);
-                if retryable && attempt + 1 < RENAME_MAX_ATTEMPTS {
-                    thread::sleep(Duration::from_millis(RENAME_BACKOFF_MS));
-                } else {
-                    break;
-                }
-            }
-        }
-    }
-
-    if let Some(err) = last_err {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err.into());
-    }
-
-    Ok(())
+    atomic_write_utf8(path, &serialized)
 }
 
 /// Exports a validated `VellumConfig` to either `"toml"` or `"json"`.
@@ -312,6 +251,7 @@ pub fn import_config_from_str(content: &str, format_hint: Option<&str>) -> AppRe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn unique_temp_path(name: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -440,11 +380,20 @@ mod tests {
         ));
 
         let mut custom_dup = VellumConfig::default();
-        let p1 = builtin_themes().into_iter().next().unwrap();
+        let mut p1 = builtin_themes().into_iter().next().unwrap();
+        p1.id = "custom-alpha".to_string();
         let p2 = p1.clone();
         custom_dup.theme.custom_themes = vec![p1, p2];
         assert!(matches!(
             validate_config(&custom_dup),
+            Err(AppError::Validation(_))
+        ));
+
+        let mut custom_collision = VellumConfig::default();
+        let builtin_clone = builtin_themes().into_iter().next().unwrap();
+        custom_collision.theme.custom_themes.push(builtin_clone);
+        assert!(matches!(
+            validate_config(&custom_collision),
             Err(AppError::Validation(_))
         ));
     }

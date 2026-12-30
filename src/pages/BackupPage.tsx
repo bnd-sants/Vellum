@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { openPath } from "@tauri-apps/plugin-opener";
 import {
   AlertTriangle,
   Archive,
@@ -13,8 +14,8 @@ import {
   Package,
   RotateCcw,
   Upload,
-  X,
 } from "lucide-react";
+import { Modal } from "../components/Modal";
 import { formatBytes, formatDateTime } from "../lib/themeUtils";
 import { tauriApi } from "../lib/tauri";
 import type { BackupInfo, ProfileInspection, VellumConfig } from "../lib/types";
@@ -55,15 +56,6 @@ export const BackupPage: React.FC<BackupPageProps> = ({
 
   const [confirmRestore, setConfirmRestore] = useState<BackupInfo | null>(null);
   const [restoring, setRestoring] = useState(false);
-
-  useEffect(() => {
-    if (!confirmRestore) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !restoring) setConfirmRestore(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [confirmRestore, restoring]);
 
   const handleGenerateExport = async (fmt: "toml" | "json") => {
     setExportFormat(fmt);
@@ -454,14 +446,31 @@ export const BackupPage: React.FC<BackupPageProps> = ({
               Snapshots criados automaticamente em <code className="font-mono text-[11px]">~/.config/vellum/backups</code> antes de alterações.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onRefreshInspection}
-            className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Atualizar lista</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const dir = await tauriApi.getBackupsDir();
+                  await openPath(dir);
+                } catch (err) {
+                  onToast("error", "Não foi possível abrir a pasta de backups", String(err));
+                }
+              }}
+              className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-accent-2" />
+              <span>Abrir pasta</span>
+            </button>
+            <button
+              type="button"
+              onClick={onRefreshInspection}
+              className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Atualizar lista</span>
+            </button>
+          </div>
         </div>
 
         {backups.length === 0 ? (
@@ -499,57 +508,43 @@ export const BackupPage: React.FC<BackupPageProps> = ({
       </section>
 
       {/* Restore confirmation modal */}
-      {confirmRestore && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 v-backdrop"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="v-card w-full max-w-[440px] p-5 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="text-[16px] font-semibold text-text">
-                  Restaurar backup do perfil?
-                </h3>
-                <p className="mt-1 text-[12.5px] text-muted leading-relaxed">
-                  O arquivo atual será salvo em um novo backup antes de restaurar{" "}
-                  <code className="font-mono text-[11.5px] text-accent-2">
-                    {confirmRestore.filename}
-                  </code>
-                  .
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setConfirmRestore(null)}
-                className="p-1 rounded text-muted hover:text-text"
-                aria-label="Fechar"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmRestore(null)}
-                disabled={restoring}
-                className="v-btn-secondary px-3.5 py-2 text-[13px]"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmRestore}
-                disabled={restoring}
-                className="v-btn-primary flex items-center gap-2 px-3.5 py-2 text-[13px]"
-              >
-                {restoring && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>Confirmar restauração</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <Modal
+        open={confirmRestore !== null}
+        onClose={() => {
+          if (!restoring) setConfirmRestore(null);
+        }}
+        title="Restaurar backup do perfil?"
+        maxWidthClass="max-w-[440px]"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setConfirmRestore(null)}
+              disabled={restoring}
+              className="v-btn-secondary px-3.5 py-2 text-[13px]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmRestore}
+              disabled={restoring}
+              className="v-btn-primary flex items-center gap-2 px-3.5 py-2 text-[13px]"
+            >
+              {restoring && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>Confirmar restauração</span>
+            </button>
+          </>
+        }
+      >
+        <p className="text-[12.5px] text-muted leading-relaxed">
+          O arquivo atual será salvo em um novo backup antes de restaurar{" "}
+          <code className="font-mono text-[11.5px] text-accent-2">
+            {confirmRestore?.filename}
+          </code>
+          .
+        </p>
+      </Modal>
     </div>
   );
 };

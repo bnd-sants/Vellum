@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   ArrowUpCircle,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { Modal } from "../components/Modal";
 import type {
   ExternalToolInfo,
   ProviderInfo,
@@ -63,15 +65,6 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("Todas");
   const [confirmUninstall, setConfirmUninstall] = useState<ToolSpec | null>(null);
-
-  useEffect(() => {
-    if (!confirmUninstall) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setConfirmUninstall(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [confirmUninstall]);
 
   const statusMap = useMemo(() => {
     const map = new Map<string, ToolStatus>();
@@ -441,16 +434,19 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
 
                   {/* Actions */}
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-border">
-                    <a
-                      href={tool.homepage}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (/^https?:\/\//i.test(tool.homepage)) {
+                          void openUrl(tool.homepage);
+                        }
+                      }}
                       className="inline-flex items-center gap-1 text-[11.5px] text-muted hover:text-accent-2 transition-colors truncate"
-                      title={tool.homepage}
+                      title={`Abrir ${tool.homepage} no navegador`}
                     >
                       <ExternalLink className="w-3 h-3 shrink-0" />
                       <span className="truncate">{tool.github_repo}</span>
-                    </a>
+                    </button>
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {!isInstalled ? (
@@ -552,56 +548,41 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
       </section>
 
       {/* Uninstall confirmation modal */}
-      {confirmUninstall && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 v-backdrop"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="v-card w-full max-w-[420px] p-5 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="text-[16px] font-semibold text-text">
-                  Remover {confirmUninstall.display_name}?
-                </h3>
-                <p className="mt-1 text-[12.5px] text-muted leading-relaxed">
-                  Isso executará a desinstalação via{" "}
-                  <strong>{activeProvider?.display_name ?? activeProviderId}</strong> e
-                  removerá a ferramenta da lista gerenciada.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setConfirmUninstall(null)}
-                className="p-1 rounded text-muted hover:text-text"
-                aria-label="Fechar"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmUninstall(null)}
-                className="v-btn-secondary px-3.5 py-2 text-[13px]"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const id = confirmUninstall.id;
-                  setConfirmUninstall(null);
-                  onUninstallTool(id);
-                }}
-                className="v-btn-danger px-3.5 py-2 text-[13px] font-semibold"
-              >
-                Confirmar remoção
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <Modal
+        open={confirmUninstall !== null}
+        onClose={() => setConfirmUninstall(null)}
+        title={confirmUninstall ? `Remover ${confirmUninstall.display_name}?` : ""}
+        maxWidthClass="max-w-[420px]"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setConfirmUninstall(null)}
+              className="v-btn-secondary px-3.5 py-2 text-[13px]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!confirmUninstall) return;
+                const id = confirmUninstall.id;
+                setConfirmUninstall(null);
+                onUninstallTool(id);
+              }}
+              className="v-btn-danger px-3.5 py-2 text-[13px] font-semibold"
+            >
+              Confirmar remoção
+            </button>
+          </>
+        }
+      >
+        <p className="text-[12.5px] text-muted leading-relaxed">
+          Isso executará a desinstalação via{" "}
+          <strong>{activeProvider?.display_name ?? activeProviderId}</strong> e
+          removerá a ferramenta da lista gerenciada.
+        </p>
+      </Modal>
     </div>
   );
 };

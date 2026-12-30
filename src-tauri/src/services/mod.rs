@@ -1,4 +1,6 @@
 pub mod config_store;
+pub mod diagnostics;
+pub mod fs_util;
 pub mod profile_gen;
 pub mod profile_import;
 pub mod theme_apply;
@@ -8,6 +10,8 @@ pub use config_store::{
     load_config, load_config_from_path, save_config, save_config_to_path, themes_dir,
     validate_config, vellum_dir,
 };
+pub use diagnostics::{run_diagnostics, DiagnosticCheck, EnvironmentDiagnostics};
+pub use fs_util::atomic_write_utf8;
 pub use profile_gen::{
     apply_profile, backup_profile, build_loader_line, clear_profile_cache, ensure_loader_line,
     ensure_loader_line_with_mode, generate_profile_script, inspect_profile_state, preview_profile,

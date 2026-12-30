@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ApplyReport,
+  EnvironmentDiagnostics,
   ExternalToolInfo,
   ImportSummary,
   OperationResult,
@@ -11,6 +12,19 @@ import type {
   ToolStatus,
   VellumConfig,
 } from "./types";
+
+export interface VellumIpcError {
+  code?: string;
+  message: string;
+}
+
+export function getErrorCode(err: unknown): string | null {
+  if (err && typeof err === "object" && "code" in err) {
+    const code = (err as { code?: unknown }).code;
+    return typeof code === "string" ? code : null;
+  }
+  return null;
+}
 
 export function formatError(err: unknown): string {
   if (typeof err === "string") return err;
@@ -91,4 +105,8 @@ export const tauriApi = {
     call<VellumConfig>("import_config_from_file", { path }),
   restoreProfileBackup: (backupPath: string) =>
     call<string>("restore_profile_backup", { backupPath }),
+
+  // Diagnostics
+  getDiagnostics: () => call<EnvironmentDiagnostics>("get_diagnostics"),
+  getBackupsDir: () => call<string>("get_backups_dir"),
 };
