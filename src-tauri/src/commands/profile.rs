@@ -43,6 +43,31 @@ pub fn preview_profile(config: VellumConfig) -> AppResult<String> {
 }
 
 #[tauri::command]
+pub async fn diff_profile_apply(
+    config: VellumConfig,
+) -> AppResult<crate::services::diff_util::FileDiff> {
+    let theme = resolve_active_theme(&config)?;
+    let next_script = gen_preview(&config, &theme);
+    let generated_path = PathBuf::from(&config.meta.generated_script_path);
+    let current_script = if generated_path.exists() {
+        std::fs::read_to_string(&generated_path)?
+    } else {
+        String::new()
+    };
+    let old_label = if generated_path.exists() {
+        "vellum-generated.ps1 (atual)"
+    } else {
+        "vellum-generated.ps1 (novo arquivo)"
+    };
+    Ok(crate::services::diff_util::compute_line_diff(
+        old_label,
+        "vellum-generated.ps1 (rascunho)",
+        &current_script,
+        &next_script,
+    ))
+}
+
+#[tauri::command]
 pub async fn apply_all(
     state: State<'_, AppState>,
     config: VellumConfig,

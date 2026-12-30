@@ -13,12 +13,19 @@ use crate::services::profile_gen::{atomic_write_utf8, backup_file_to_dir};
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Resolves the active theme by searching built-in presets first and then `cfg.theme.custom_themes`.
+/// Resolves the active theme by searching built-in presets, canonical disk custom themes
+/// (`~/.config/vellum/themes/*.toml`), and legacy `cfg.theme.custom_themes`.
 pub fn resolve_active_theme(cfg: &VellumConfig) -> AppResult<ThemePreset> {
     let target = cfg.theme.active_theme_id.trim();
 
     if let Some(found) = builtin_themes().into_iter().find(|t| t.id == target) {
         return Ok(found);
+    }
+
+    if let Ok(disk_themes) = crate::services::theme_store::list_custom_themes() {
+        if let Some(found) = disk_themes.into_iter().find(|t| t.id == target) {
+            return Ok(found);
+        }
     }
 
     if let Some(found) = cfg

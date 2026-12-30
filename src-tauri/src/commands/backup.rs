@@ -102,3 +102,45 @@ pub async fn restore_profile_backup(
     fs::copy(&canonical_src, &profile_path)?;
     Ok(profile_path.to_string_lossy().into_owned())
 }
+
+#[tauri::command]
+pub async fn diff_backup(
+    state: State<'_, AppState>,
+    backup_path: String,
+) -> AppResult<crate::services::diff_util::FileDiff> {
+    let _guard = state.config_lock.lock().await;
+    let cfg = config_store::load_config()?;
+    let src = PathBuf::from(&backup_path);
+    if !src.exists() {
+        return Err(AppError::NotFound(format!(
+            "Backup não encontrado: {backup_path}"
+        )));
+    }
+    let backups_root = fs::canonicalize(config_store::backups_dir()?)?;
+    let canonical_src = fs::canonicalize(&src)?;
+    if !canonical_src.starts_with(&backups_root) {
+        return Err(AppError::Validation(
+            "O backup selecionado precisa estar dentro do diretório de backups do Vellum."
+                .to_string(),
+        ));
+    }
+
+    let profile_path = PathBuf::from(&cfg.meta.profile_path);
+    let current = if profile_path.exists() {
+        fs::read_to_string(&profile_path)?
+    } else {
+        String::new()
+    };
+    let backup_text = fs::read_to_string(&canonical_src)?;
+    let backup_name = canonical_src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("backup.ps1");
+
+    Ok(crate::services::diff_util::compute_line_diff(
+        "Microsoft.PowerShell_profile.ps1 (atual)",
+        format!("{backup_name} (backup)"),
+        &current,
+        &backup_text,
+    ))
+}

@@ -646,6 +646,11 @@ export const App: React.FC = () => {
             applyingThemeId={applyingThemeId}
             onUpdateThemeConfig={handleUpdateThemeConfig}
             onApplyTheme={(theme) => void handleApplyTheme(theme)}
+            onRefreshThemes={async () => {
+              const updated = await tauriApi.listThemes();
+              setThemes(updated);
+            }}
+            onToast={pushToast}
           />
         )}
 

@@ -137,8 +137,12 @@ pub fn validate_config(cfg: &VellumConfig) -> AppResult<()> {
     }
 
     let active_theme_id = cfg.theme.active_theme_id.trim();
-    let theme_exists =
-        builtins.iter().any(|t| t.id == active_theme_id) || custom_theme_ids.contains(active_theme_id);
+    let disk_theme_exists = crate::services::theme_store::list_custom_themes()
+        .map(|list| list.iter().any(|t| t.id == active_theme_id))
+        .unwrap_or(false);
+    let theme_exists = builtins.iter().any(|t| t.id == active_theme_id)
+        || custom_theme_ids.contains(active_theme_id)
+        || disk_theme_exists;
     if !theme_exists {
         return Err(AppError::ThemeNotFound(active_theme_id.to_string()));
     }

@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   Download,
+  FileDiff as FileDiffIcon,
   FileJson,
   FolderOpen,
   History,
@@ -15,10 +16,11 @@ import {
   RotateCcw,
   Upload,
 } from "lucide-react";
+import { DiffViewer } from "../components/DiffViewer";
 import { Modal } from "../components/Modal";
 import { formatBytes, formatDateTime } from "../lib/themeUtils";
 import { tauriApi } from "../lib/tauri";
-import type { BackupInfo, ProfileInspection, VellumConfig } from "../lib/types";
+import type { BackupInfo, FileDiff, ProfileInspection, VellumConfig } from "../lib/types";
 
 interface BackupPageProps {
   inspection: ProfileInspection | null;
@@ -56,6 +58,25 @@ export const BackupPage: React.FC<BackupPageProps> = ({
 
   const [confirmRestore, setConfirmRestore] = useState<BackupInfo | null>(null);
   const [restoring, setRestoring] = useState(false);
+
+  const [diffTarget, setDiffTarget] = useState<BackupInfo | null>(null);
+  const [backupDiff, setBackupDiff] = useState<FileDiff | null>(null);
+  const [loadingDiff, setLoadingDiff] = useState(false);
+
+  const handleOpenDiff = async (bk: BackupInfo) => {
+    setDiffTarget(bk);
+    setBackupDiff(null);
+    setLoadingDiff(true);
+    try {
+      const result = await tauriApi.diffBackup(bk.path);
+      setBackupDiff(result);
+    } catch (err) {
+      onToast("error", "Falha ao comparar backup", String(err));
+      setDiffTarget(null);
+    } finally {
+      setLoadingDiff(false);
+    }
+  };
 
   const handleGenerateExport = async (fmt: "toml" | "json") => {
     setExportFormat(fmt);
@@ -493,19 +514,58 @@ export const BackupPage: React.FC<BackupPageProps> = ({
                     <span className="font-mono">{formatBytes(bk.size_bytes)}</span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setConfirmRestore(bk)}
-                  className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px] shrink-0"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 text-warning" />
-                  <span>Restaurar</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenDiff(bk)}
+                    className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                  >
+                    <FileDiffIcon className="w-3.5 h-3.5 text-accent-2" />
+                    <span>Comparar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRestore(bk)}
+                    className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-warning" />
+                    <span>Restaurar</span>
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         )}
       </section>
+
+      {/* Backup diff modal */}
+      <Modal
+        open={diffTarget !== null}
+        onClose={() => setDiffTarget(null)}
+        title="Comparar backup com perfil atual"
+        subtitle={
+          <span className="font-mono text-[11.5px]">{diffTarget?.filename}</span>
+        }
+        maxWidthClass="max-w-[780px]"
+        footer={
+          <button
+            type="button"
+            onClick={() => setDiffTarget(null)}
+            className="v-btn-secondary px-3.5 py-2 text-[13px]"
+          >
+            Fechar
+          </button>
+        }
+      >
+        {loadingDiff ? (
+          <div className="p-8 flex items-center justify-center gap-2 text-[13px] text-muted">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>Calculando diferenças…</span>
+          </div>
+        ) : backupDiff ? (
+          <DiffViewer diff={backupDiff} />
+        ) : null}
+      </Modal>
 
       {/* Restore confirmation modal */}
       <Modal

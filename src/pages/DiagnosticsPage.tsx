@@ -3,7 +3,9 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import {
   Activity,
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
   FolderOpen,
   Loader2,
   RefreshCw,
@@ -20,9 +22,23 @@ interface DiagnosticsPageProps {
   ) => void;
 }
 
+function buildUserPathCleanupSnippet(orphans: string[]): string {
+  const escaped = orphans.map((p) => `'${p.replace(/'/g, "''")}'`).join(", ");
+  return [
+    "# Execute manualmente em um PowerShell para remover sobras APENAS do PATH do usuário (não altera o sistema):",
+    `$orphans = @(${escaped})`,
+    "$current = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'",
+    "$cleaned = $current | Where-Object { $_ -and ($orphans -notcontains $_) }",
+    "Write-Host 'Removidas:' (($current.Count) - ($cleaned.Count))",
+    "# Descomente a linha abaixo depois de revisar para aplicar:",
+    "# [Environment]::SetEnvironmentVariable('Path', ($cleaned -join ';'), 'User')",
+  ].join("\n");
+}
+
 export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => {
   const [data, setData] = useState<EnvironmentDiagnostics | null>(null);
   const [loading, setLoading] = useState(true);
+  const [copiedCleanup, setCopiedCleanup] = useState(false);
 
   const runScan = useCallback(async () => {
     setLoading(true);
@@ -46,6 +62,20 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
       await openPath(data.backups_dir);
     } catch (err) {
       onToast("error", "Não foi possível abrir a pasta de backups", String(err));
+    }
+  };
+
+  const handleCopyCleanup = async () => {
+    if (!data || data.orphaned_path_entries.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(
+        buildUserPathCleanupSnippet(data.orphaned_path_entries),
+      );
+      setCopiedCleanup(true);
+      window.setTimeout(() => setCopiedCleanup(false), 1800);
+      onToast("success", "Script seguro de limpeza copiado");
+    } catch {
+      onToast("error", "Não foi possível copiar o script");
     }
   };
 
@@ -153,14 +183,28 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
 
           {data.orphaned_path_entries.length > 0 && (
             <section className="v-card p-4 space-y-3 border-warning/40">
-              <div>
-                <h3 className="text-[14.5px] font-semibold text-warning flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4" />
-                  <span>Entradas órfãs no PATH ({data.orphaned_path_entries.length})</span>
-                </h3>
-                <p className="text-[12px] text-muted mt-0.5">
-                  Estas pastas não existem mais no disco (ex.: sobras de instalações antigas). Elas não são removidas automaticamente pelo Vellum.
-                </p>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[14.5px] font-semibold text-warning flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4" />
+                    <span>Entradas órfãs no PATH ({data.orphaned_path_entries.length})</span>
+                  </h3>
+                  <p className="text-[12px] text-muted mt-0.5">
+                    Estas pastas não existem mais no disco. O Vellum nunca altera seu Registro automaticamente — copie o script abaixo para revisar e limpar manualmente se desejar.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyCleanup()}
+                  className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px] shrink-0"
+                >
+                  {copiedCleanup ? (
+                    <Check className="w-3.5 h-3.5 text-success" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-accent-2" />
+                  )}
+                  <span>{copiedCleanup ? "Copiado" : "Copiar script de limpeza"}</span>
+                </button>
               </div>
               <ul className="space-y-1.5">
                 {data.orphaned_path_entries.map((entry) => (

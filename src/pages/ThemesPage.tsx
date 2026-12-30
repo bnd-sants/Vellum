@@ -1,9 +1,32 @@
-import React, { useMemo } from "react";
-import { Check, Loader2, Moon, Palette, Sun } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import {
+  Check,
+  Copy,
+  Loader2,
+  Moon,
+  Palette,
+  Pencil,
+  Plus,
+  Sun,
+  Trash2,
+} from "lucide-react";
 import { TerminalPreview } from "../components/TerminalPreview";
+import { ThemeEditorModal } from "../components/ThemeEditorModal";
 import { Toggle } from "../components/Toggle";
+import { tauriApi } from "../lib/tauri";
 import { resolveOmpColor } from "../lib/themeUtils";
 import type { ThemeConfig, ThemePreset, VellumConfig } from "../lib/types";
+
+const BUILTIN_THEME_IDS = new Set([
+  "catppuccin-mocha",
+  "catppuccin-macchiato",
+  "catppuccin-frappe",
+  "catppuccin-latte",
+  "dracula",
+  "nord",
+  "gruvbox-dark",
+  "gruvbox-light",
+]);
 
 interface ThemesPageProps {
   themes: ThemePreset[];
@@ -11,6 +34,12 @@ interface ThemesPageProps {
   applyingThemeId: string | null;
   onUpdateThemeConfig: (updater: (theme: ThemeConfig) => ThemeConfig) => void;
   onApplyTheme: (theme: ThemePreset) => void;
+  onRefreshThemes: () => Promise<void>;
+  onToast: (
+    kind: "success" | "warning" | "error" | "info",
+    title: string,
+    description?: string,
+  ) => void;
 }
 
 export const ThemesPage: React.FC<ThemesPageProps> = ({
@@ -19,9 +48,19 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
   applyingThemeId,
   onUpdateThemeConfig,
   onApplyTheme,
+  onRefreshThemes,
+  onToast,
 }) => {
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorInitial, setEditorInitial] = useState<ThemePreset | null>(null);
+  const [editorExisting, setEditorExisting] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
   const activeTheme = useMemo(
-    () => themes.find((t) => t.id === draft.theme.active_theme_id) ?? themes[0] ?? null,
+    () =>
+      themes.find((t) => t.id === draft.theme.active_theme_id) ??
+      themes[0] ??
+      null,
     [themes, draft.theme.active_theme_id],
   );
 
@@ -32,16 +71,70 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
     onUpdateThemeConfig((prev) => ({ ...prev, [key]: value }));
   };
 
+  const openNewTheme = (base?: ThemePreset) => {
+    const source = base ?? activeTheme ?? themes[0];
+    if (!source) return;
+    setEditorInitial({
+      ...structuredClone(source),
+      id: `${source.id}-custom`,
+      name: `${source.name} Custom`,
+    });
+    setEditorExisting(false);
+    setEditorOpen(true);
+  };
+
+  const openEditTheme = (theme: ThemePreset) => {
+    setEditorInitial(structuredClone(theme));
+    setEditorExisting(true);
+    setEditorOpen(true);
+  };
+
+  const handleSaveCustomTheme = async (theme: ThemePreset) => {
+    try {
+      const saved = await tauriApi.saveCustomTheme(theme);
+      await onRefreshThemes();
+      onToast("success", `Tema "${saved.name}" salvo`, `~/.config/vellum/themes/${saved.id}.toml`);
+    } catch (err) {
+      onToast("error", "Falha ao salvar tema customizado", String(err));
+      throw err;
+    }
+  };
+
+  const handleDeleteCustomTheme = async (theme: ThemePreset) => {
+    setDeletingId(theme.id);
+    try {
+      await tauriApi.deleteCustomTheme(theme.id);
+      await onRefreshThemes();
+      onToast("success", `Tema "${theme.name}" removido`);
+    } catch (err) {
+      onToast("error", "Não foi possível excluir tema", String(err));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
-      <header>
-        <h2 className="text-[24px] font-bold tracking-tight text-text">
-          Temas Unificados
-        </h2>
-        <p className="mt-1 text-[13.5px] text-muted">
-          Escolha uma paleta única para o prompt, syntax highlighting, diffs, fuzzy finder e a própria interface do Vellum.
-        </p>
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 className="text-[24px] font-bold tracking-tight text-text">
+            Temas Unificados
+          </h2>
+          <p className="mt-1 text-[13.5px] text-muted">
+            Escolha ou crie uma paleta única para o prompt, syntax highlighting, diffs, fuzzy finder e a interface do Vellum.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => openNewTheme()}
+          disabled={themes.length === 0}
+          className="v-btn-primary flex items-center gap-2 px-3.5 py-2 text-[13px]"
+        >
+          <Plus className="w-4 h-4" />
+          <span>Novo tema</span>
+        </button>
       </header>
 
       {/* Sync targets + Active Preview */}
@@ -145,7 +238,9 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
           {themes.map((theme) => {
             const isActive = theme.id === draft.theme.active_theme_id;
+            const isCustom = !BUILTIN_THEME_IDS.has(theme.id);
             const isApplying = applyingThemeId === theme.id;
+            const isDeleting = deletingId === theme.id;
             const swatches = [
               resolveOmpColor(theme.omp_palette, theme.omp_palette.pink),
               resolveOmpColor(theme.omp_palette, theme.omp_palette.lavender),
@@ -181,6 +276,11 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
                         <Sun className="w-3 h-3" />
                       )}
                       <span>{theme.is_dark ? "Escuro" : "Claro"}</span>
+                      {isCustom && (
+                        <span className="px-1.5 py-0.2 rounded bg-canvas border border-border text-[10px] text-accent-2">
+                          Custom
+                        </span>
+                      )}
                     </div>
                   </div>
                   {isActive && (
@@ -205,33 +305,85 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
 
                 <TerminalPreview theme={theme} compact />
 
-                <button
-                  type="button"
-                  onClick={() => onApplyTheme(theme)}
-                  disabled={applyingThemeId !== null}
-                  className={`w-full flex items-center justify-center gap-1.5 px-3 py-2 text-[12.5px] ${
-                    isActive ? "v-btn-secondary" : "v-btn-primary"
-                  }`}
-                >
-                  {isApplying ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onApplyTheme(theme)}
+                    disabled={applyingThemeId !== null || isDeleting}
+                    className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-[12.5px] ${
+                      isActive ? "v-btn-secondary" : "v-btn-primary"
+                    }`}
+                  >
+                    {isApplying ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Aplicando…</span>
+                      </>
+                    ) : isActive ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-success" />
+                        <span>Reaplicar</span>
+                      </>
+                    ) : (
+                      <span>Aplicar</span>
+                    )}
+                  </button>
+
+                  {isCustom ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Aplicando…</span>
-                    </>
-                  ) : isActive ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-success" />
-                      <span>Reaplicar tema</span>
+                      <button
+                        type="button"
+                        onClick={() => openEditTheme(theme)}
+                        className="v-btn-secondary p-2"
+                        title="Editar tema customizado"
+                        aria-label={`Editar ${theme.name}`}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteCustomTheme(theme)}
+                        disabled={isActive || isDeleting}
+                        className="v-btn-secondary p-2 hover:text-danger disabled:opacity-40"
+                        title={
+                          isActive
+                            ? "Ative outro tema antes de excluir"
+                            : "Excluir tema customizado"
+                        }
+                        aria-label={`Excluir ${theme.name}`}
+                      >
+                        {isDeleting ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                     </>
                   ) : (
-                    <span>Aplicar tema</span>
+                    <button
+                      type="button"
+                      onClick={() => openNewTheme(theme)}
+                      className="v-btn-secondary p-2"
+                      title="Duplicar como tema customizado"
+                      aria-label={`Duplicar ${theme.name}`}
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
                   )}
-                </button>
+                </div>
               </article>
             );
           })}
         </div>
       </section>
+
+      <ThemeEditorModal
+        open={editorOpen}
+        initialTheme={editorInitial}
+        isEditingExisting={editorExisting}
+        onClose={() => setEditorOpen(false)}
+        onSave={handleSaveCustomTheme}
+      />
     </div>
   );
 };

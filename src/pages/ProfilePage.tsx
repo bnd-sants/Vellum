@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Code2,
   Copy,
+  FileDiff as FileDiffIcon,
   FileInput,
   FolderOpen,
   Loader2,
@@ -14,11 +15,13 @@ import {
   Sparkles,
   Trash,
 } from "lucide-react";
+import { DiffViewer } from "../components/DiffViewer";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
 import { formatBytes } from "../lib/themeUtils";
 import { tauriApi } from "../lib/tauri";
 import type {
+  FileDiff,
   ImportSummary,
   ProfileAliases,
   ProfileConfig,
@@ -38,7 +41,7 @@ interface ProfilePageProps {
   onToast: (kind: "success" | "warning" | "error" | "info", title: string, description?: string) => void;
 }
 
-type ProfileTab = "settings" | "preview";
+type ProfileTab = "settings" | "preview" | "diff";
 
 export const ProfilePage: React.FC<ProfilePageProps> = ({
   draft,
@@ -56,9 +59,32 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const [profileDiff, setProfileDiff] = useState<FileDiff | null>(null);
+  const [loadingDiff, setLoadingDiff] = useState(false);
+  const [diffError, setDiffError] = useState<string | null>(null);
+  const diffSeqRef = useRef(0);
+
   const [importing, setImporting] = useState(false);
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
   const previewSeqRef = useRef(0);
+
+  const loadDiff = async () => {
+    const reqId = ++diffSeqRef.current;
+    setLoadingDiff(true);
+    setDiffError(null);
+    try {
+      const result = await tauriApi.diffProfileApply(draft);
+      if (reqId !== diffSeqRef.current) return;
+      setProfileDiff(result);
+    } catch (err) {
+      if (reqId !== diffSeqRef.current) return;
+      setDiffError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (reqId === diffSeqRef.current) {
+        setLoadingDiff(false);
+      }
+    }
+  };
 
   const loadPreview = async () => {
     const reqId = ++previewSeqRef.current;
@@ -81,6 +107,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   useEffect(() => {
     if (tab === "preview") {
       void loadPreview();
+    } else if (tab === "diff") {
+      void loadDiff();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, draft]);
@@ -284,6 +312,16 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         >
           <Code2 className="w-3.5 h-3.5" />
           <span>Pré-visualização (.ps1)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("diff")}
+          className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-[13px] font-medium transition-colors ${
+            tab === "diff" ? "bg-surface-alt text-text" : "text-muted hover:text-text"
+          }`}
+        >
+          <FileDiffIcon className="w-3.5 h-3.5" />
+          <span>Diff antes de aplicar</span>
         </button>
       </div>
 
@@ -514,6 +552,40 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             />
           </section>
         </div>
+      ) : tab === "diff" ? (
+        <section className="v-card p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[14.5px] font-semibold text-text">
+                Comparação com o script atual em disco
+              </h3>
+              <p className="text-[12px] text-muted mt-0.5">
+                Veja exatamente quais linhas serão adicionadas ou removidas ao clicar em <strong>Aplicar</strong>.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadDiff()}
+              disabled={loadingDiff}
+              className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingDiff ? "animate-spin" : ""}`} />
+              <span>Recalcular</span>
+            </button>
+          </div>
+          {loadingDiff && !profileDiff ? (
+            <div className="p-8 flex items-center justify-center gap-2 text-[13px] text-muted">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Calculando diff…</span>
+            </div>
+          ) : diffError ? (
+            <div className="p-4 text-[13px] text-danger">
+              Erro ao calcular diff: {diffError}
+            </div>
+          ) : profileDiff ? (
+            <DiffViewer diff={profileDiff} />
+          ) : null}
+        </section>
       ) : (
         /* Code preview panel */
         <section className="v-card overflow-hidden">
