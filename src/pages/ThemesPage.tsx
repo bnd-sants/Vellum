@@ -65,7 +65,13 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
   );
 
   const setSync = (
-    key: "sync_omp" | "sync_bat" | "sync_fzf" | "sync_delta" | "sync_psreadline",
+    key:
+      | "sync_omp"
+      | "sync_bat"
+      | "sync_fzf"
+      | "sync_delta"
+      | "sync_psreadline"
+      | "sync_windows_terminal",
     value: boolean,
   ) => {
     onUpdateThemeConfig((prev) => ({ ...prev, [key]: value }));
@@ -187,6 +193,14 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
             label="PSReadLine"
             codeHint="Colors"
             description="Sincroniza cores de predição inline e seleção em lista."
+          />
+          <Toggle
+            checked={draft.theme.sync_windows_terminal}
+            disabled={applyingThemeId !== null}
+            onChange={(v) => setSync("sync_windows_terminal", v)}
+            label="Windows Terminal"
+            codeHint="settings.json"
+            description="Aplica fundo, texto, cursor e 16 cores ANSI ao vivo (preserva opacidade/acrílico/fonte)."
           />
         </section>
 

@@ -97,6 +97,7 @@ export interface ThemeConfig {
   sync_fzf: boolean;
   sync_omp: boolean;
   sync_psreadline: boolean;
+  sync_windows_terminal: boolean;
   custom_themes: ThemePreset[];
 }
 
