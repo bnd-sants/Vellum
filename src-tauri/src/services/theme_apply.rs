@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{json, Map, Value};
@@ -13,12 +13,19 @@ use crate::services::profile_gen::{atomic_write_utf8, backup_file_to_dir};
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Resolves the active theme by searching built-in presets first and then `cfg.theme.custom_themes`.
+/// Resolves the active theme by searching built-in presets, canonical disk custom themes
+/// (`~/.config/vellum/themes/*.toml`), and legacy `cfg.theme.custom_themes`.
 pub fn resolve_active_theme(cfg: &VellumConfig) -> AppResult<ThemePreset> {
     let target = cfg.theme.active_theme_id.trim();
 
     if let Some(found) = builtin_themes().into_iter().find(|t| t.id == target) {
         return Ok(found);
+    }
+
+    if let Ok(disk_themes) = crate::services::theme_store::list_custom_themes() {
+        if let Some(found) = disk_themes.into_iter().find(|t| t.id == target) {
+            return Ok(found);
+        }
     }
 
     if let Some(found) = cfg
@@ -235,7 +242,209 @@ pub fn apply_delta_theme(delta_theme: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// Applies external theme targets outside the PowerShell script (Oh My Posh JSON and git/delta).
+fn resolve_omp_color_hex<'a>(palette: &'a crate::model::theme::OmpPalette, val: &'a str) -> &'a str {
+    if !val.starts_with("p:") {
+        return val;
+    }
+    match &val[2..] {
+        "os" => &palette.os,
+        "closer" => &palette.closer,
+        "pink" => &palette.pink,
+        "lavender" => &palette.lavender,
+        "blue" => &palette.blue,
+        "peach" => &palette.peach,
+        _ => &palette.blue,
+    }
+}
+
+/// Builds a complete Windows Terminal colorScheme JSON object for `theme`.
+/// Uses official verified palettes for built-in themes and derives clean colors for custom themes.
+pub fn build_windows_terminal_scheme(theme: &ThemePreset) -> Value {
+    let name = &theme.name;
+    match theme.id.as_str() {
+        "catppuccin-mocha" => json!({
+            "name": name, "background": "#1E1E2E", "foreground": "#CDD6F4",
+            "cursorColor": "#F5E0DC", "selectionBackground": "#585B70",
+            "black": "#45475A", "red": "#F38BA8", "green": "#A6E3A1", "yellow": "#F9E2AF",
+            "blue": "#89B4FA", "purple": "#F5C2E7", "cyan": "#94E2D5", "white": "#BAC2DE",
+            "brightBlack": "#585B70", "brightRed": "#F38BA8", "brightGreen": "#A6E3A1", "brightYellow": "#F9E2AF",
+            "brightBlue": "#89B4FA", "brightPurple": "#F5C2E7", "brightCyan": "#94E2D5", "brightWhite": "#A6ADC8"
+        }),
+        "catppuccin-macchiato" => json!({
+            "name": name, "background": "#24273A", "foreground": "#CAD3F5",
+            "cursorColor": "#F4DBD6", "selectionBackground": "#5B6078",
+            "black": "#494D64", "red": "#ED8796", "green": "#A6DA95", "yellow": "#EED49F",
+            "blue": "#8AADF4", "purple": "#F5BDE6", "cyan": "#8BD5CA", "white": "#B8C0E0",
+            "brightBlack": "#5B6078", "brightRed": "#ED8796", "brightGreen": "#A6DA95", "brightYellow": "#EED49F",
+            "brightBlue": "#8AADF4", "brightPurple": "#F5BDE6", "brightCyan": "#8BD5CA", "brightWhite": "#A5ADCB"
+        }),
+        "catppuccin-frappe" => json!({
+            "name": name, "background": "#303446", "foreground": "#C6D0F5",
+            "cursorColor": "#F2D5CF", "selectionBackground": "#626880",
+            "black": "#51576D", "red": "#E78284", "green": "#A6D189", "yellow": "#E5C890",
+            "blue": "#8CAAEE", "purple": "#F4B8E4", "cyan": "#81C8BE", "white": "#B5BFE2",
+            "brightBlack": "#626880", "brightRed": "#E78284", "brightGreen": "#A6D189", "brightYellow": "#E5C890",
+            "brightBlue": "#8CAAEE", "brightPurple": "#F4B8E4", "brightCyan": "#81C8BE", "brightWhite": "#A5ADCE"
+        }),
+        "catppuccin-latte" => json!({
+            "name": name, "background": "#EFF1F5", "foreground": "#4C4F69",
+            "cursorColor": "#DC8A78", "selectionBackground": "#ACB0BE",
+            "black": "#5C5F77", "red": "#D20F39", "green": "#40A02B", "yellow": "#DF8E1D",
+            "blue": "#1E66F5", "purple": "#EA76CB", "cyan": "#179299", "white": "#ACB0BE",
+            "brightBlack": "#6C6F85", "brightRed": "#D20F39", "brightGreen": "#40A02B", "brightYellow": "#DF8E1D",
+            "brightBlue": "#1E66F5", "brightPurple": "#EA76CB", "brightCyan": "#179299", "brightWhite": "#BCC0CC"
+        }),
+        "dracula" => json!({
+            "name": name, "background": "#282A36", "foreground": "#F8F8F2",
+            "cursorColor": "#F8F8F2", "selectionBackground": "#44475A",
+            "black": "#21222C", "red": "#FF5555", "green": "#50FA7B", "yellow": "#F1FA8C",
+            "blue": "#BD93F9", "purple": "#FF79C6", "cyan": "#8BE9FD", "white": "#F8F8F2",
+            "brightBlack": "#6272A4", "brightRed": "#FF6E6E", "brightGreen": "#69FF94", "brightYellow": "#FFFFA5",
+            "brightBlue": "#D6ACFF", "brightPurple": "#FF92DF", "brightCyan": "#A4FFFF", "brightWhite": "#FFFFFF"
+        }),
+        "nord" => json!({
+            "name": name, "background": "#2E3440", "foreground": "#D8DEE9",
+            "cursorColor": "#D8DEE9", "selectionBackground": "#434C5E",
+            "black": "#3B4252", "red": "#BF616A", "green": "#A3BE8C", "yellow": "#EBCB8B",
+            "blue": "#81A1C1", "purple": "#B48EAD", "cyan": "#88C0D0", "white": "#E5E9F0",
+            "brightBlack": "#4C566A", "brightRed": "#BF616A", "brightGreen": "#A3BE8C", "brightYellow": "#EBCB8B",
+            "brightBlue": "#81A1C1", "brightPurple": "#B48EAD", "brightCyan": "#8FBCBB", "brightWhite": "#ECEFF4"
+        }),
+        "gruvbox-dark" => json!({
+            "name": name, "background": "#282828", "foreground": "#EBDBB2",
+            "cursorColor": "#EBDBB2", "selectionBackground": "#504945",
+            "black": "#282828", "red": "#CC241D", "green": "#98971A", "yellow": "#D79921",
+            "blue": "#458588", "purple": "#B16286", "cyan": "#689D6A", "white": "#A89984",
+            "brightBlack": "#928374", "brightRed": "#FB4934", "brightGreen": "#B8BB26", "brightYellow": "#FABD2F",
+            "brightBlue": "#83A598", "brightPurple": "#D3869B", "brightCyan": "#8EC07C", "brightWhite": "#EBDBB2"
+        }),
+        "gruvbox-light" => json!({
+            "name": name, "background": "#FBF1C7", "foreground": "#3C3836",
+            "cursorColor": "#3C3836", "selectionBackground": "#D5C4A1",
+            "black": "#FBF1C7", "red": "#CC241D", "green": "#98971A", "yellow": "#D79921",
+            "blue": "#458588", "purple": "#B16286", "cyan": "#689D6A", "white": "#7C6F64",
+            "brightBlack": "#928374", "brightRed": "#9D0006", "brightGreen": "#79740E", "brightYellow": "#B57614",
+            "brightBlue": "#076678", "brightPurple": "#8F3F71", "brightCyan": "#427B58", "brightWhite": "#3C3836"
+        }),
+        _ => {
+            let ui = &theme.ui_tokens;
+            let pink = resolve_omp_color_hex(&theme.omp_palette, &theme.omp_palette.pink);
+            let blue = resolve_omp_color_hex(&theme.omp_palette, &theme.omp_palette.blue);
+            let lavender = resolve_omp_color_hex(&theme.omp_palette, &theme.omp_palette.lavender);
+            let peach = resolve_omp_color_hex(&theme.omp_palette, &theme.omp_palette.peach);
+            json!({
+                "name": name, "background": ui.bg, "foreground": ui.fg,
+                "cursorColor": ui.accent, "selectionBackground": ui.surface_alt,
+                "black": ui.surface, "red": ui.danger, "green": ui.success, "yellow": ui.warning,
+                "blue": blue, "purple": pink, "cyan": ui.accent_2, "white": ui.fg,
+                "brightBlack": ui.muted, "brightRed": ui.danger, "brightGreen": ui.success, "brightYellow": peach,
+                "brightBlue": lavender, "brightPurple": pink, "brightCyan": ui.accent_2, "brightWhite": ui.fg
+            })
+        }
+    }
+}
+
+fn find_windows_terminal_settings() -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    let base = PathBuf::from(local);
+    let candidates = [
+        base.join("Packages")
+            .join("Microsoft.WindowsTerminal_8wekyb3d8bbwe")
+            .join("LocalState")
+            .join("settings.json"),
+        base.join("Packages")
+            .join("Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe")
+            .join("LocalState")
+            .join("settings.json"),
+        base.join("Microsoft")
+            .join("Windows Terminal")
+            .join("settings.json"),
+    ];
+    candidates.into_iter().find(|p| p.exists())
+}
+
+pub(crate) fn apply_windows_terminal_theme_to_path(
+    wt_path: &Path,
+    theme: &ThemePreset,
+    backups_dir: Option<&Path>,
+) -> AppResult<bool> {
+    let raw = fs::read_to_string(wt_path)?;
+    let stripped = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    let mut root: Value = serde_json::from_str(stripped)?;
+    let original_snapshot = root.clone();
+
+    let scheme = build_windows_terminal_scheme(theme);
+    let scheme_name = theme.name.clone();
+
+    let root_obj = root.as_object_mut().ok_or_else(|| {
+        AppError::Validation(format!(
+            "settings.json do Windows Terminal inválido: {}",
+            wt_path.display()
+        ))
+    })?;
+
+    // Upsert scheme inside "schemes" preserving all other user schemes.
+    let schemes_val = root_obj
+        .entry("schemes".to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if !schemes_val.is_array() {
+        *schemes_val = Value::Array(Vec::new());
+    }
+    if let Some(schemes) = schemes_val.as_array_mut() {
+        if let Some(existing) = schemes
+            .iter_mut()
+            .find(|s| s.get("name").and_then(Value::as_str) == Some(scheme_name.as_str()))
+        {
+            *existing = scheme;
+        } else {
+            schemes.push(scheme);
+        }
+    }
+
+    // Update only profiles.defaults.colorScheme, preserving opacity, useAcrylic, font, etc.
+    let profiles_val = root_obj
+        .entry("profiles".to_string())
+        .or_insert_with(|| json!({}));
+    if let Some(profiles_obj) = profiles_val.as_object_mut() {
+        let defaults_val = profiles_obj
+            .entry("defaults".to_string())
+            .or_insert_with(|| json!({}));
+        if let Some(defaults_obj) = defaults_val.as_object_mut() {
+            defaults_obj.insert("colorScheme".to_string(), Value::String(scheme_name));
+        }
+    }
+
+    if root == original_snapshot {
+        return Ok(false);
+    }
+
+    if let Some(dir) = backups_dir {
+        backup_file_to_dir(wt_path, dir, "wt", "json")?;
+    }
+
+    let mut serialized = serde_json::to_string_pretty(&root)?;
+    serialized.push('\n');
+    atomic_write_utf8(wt_path, &serialized)?;
+    Ok(true)
+}
+
+/// Applies the active theme's full colorScheme (background, foreground, cursor, 16 ANSI colors)
+/// to Windows Terminal's `settings.json` so the terminal updates immediately without losing opacity,
+/// acrylic, fonts, or keybindings.
+pub fn apply_windows_terminal_theme(theme: &ThemePreset) -> AppResult<Option<String>> {
+    let Some(wt_path) = find_windows_terminal_settings() else {
+        return Ok(Some(
+            "Windows Terminal settings.json não encontrado — o fundo do terminal não foi alterado."
+                .to_string(),
+        ));
+    };
+    let dir = config_store::backups_dir()?;
+    apply_windows_terminal_theme_to_path(&wt_path, theme, Some(&dir))?;
+    Ok(None)
+}
+
+/// Applies external theme targets outside the PowerShell script (Oh My Posh JSON, git/delta,
+/// and Windows Terminal colorScheme/background).
 ///
 /// `bat`, `fzf`, and `PSReadLine` are applied automatically through `vellum-generated.ps1`.
 /// Non-fatal failures are returned as human-readable warnings.
@@ -252,6 +461,16 @@ pub fn apply_theme_targets(cfg: &VellumConfig, theme: &ThemePreset) -> AppResult
     if cfg.theme.sync_delta {
         if let Err(err) = apply_delta_theme(&theme.delta_theme) {
             warnings.push(format!("Falha ao atualizar tema do delta via git: {err}"));
+        }
+    }
+
+    if cfg.theme.sync_windows_terminal {
+        match apply_windows_terminal_theme(theme) {
+            Ok(Some(msg)) => warnings.push(msg),
+            Ok(None) => {}
+            Err(err) => warnings.push(format!(
+                "Falha ao atualizar fundo/esquema do Windows Terminal: {err}"
+            )),
         }
     }
 
@@ -392,6 +611,63 @@ mod tests {
         assert_eq!(parsed["final_space"], true);
         assert!(parsed["blocks"].is_array());
         assert_eq!(parsed["palette"]["pink"], mocha.omp_palette.pink);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_windows_terminal_upserts_scheme_and_preserves_user_settings() {
+        let dir = temp_dir("wt-sync");
+        let wt_path = dir.join("settings.json");
+        let backups_dir = dir.join("backups");
+
+        let original = json!({
+            "defaultProfile": "{574e775e-4f2a-5b96-ac1e-a2962a402336}",
+            "profiles": {
+                "defaults": {
+                    "colorScheme": "Catppuccin Mocha",
+                    "opacity": 94,
+                    "useAcrylic": true,
+                    "font": { "face": "JetBrainsMono Nerd Font" }
+                },
+                "list": [
+                    { "name": "PowerShell", "guid": "{574e775e-4f2a-5b96-ac1e-a2962a402336}" }
+                ]
+            },
+            "schemes": [
+                { "name": "My Existing Scheme", "background": "#101010" }
+            ]
+        });
+        fs::write(&wt_path, serde_json::to_string_pretty(&original).unwrap()).unwrap();
+
+        let gruvbox = find_theme("gruvbox-light").unwrap();
+        let changed = apply_windows_terminal_theme_to_path(&wt_path, &gruvbox, Some(&backups_dir))
+            .expect("apply gruvbox-light");
+        assert!(changed);
+
+        let updated: Value = serde_json::from_str(&fs::read_to_string(&wt_path).unwrap()).unwrap();
+        assert_eq!(updated["profiles"]["defaults"]["colorScheme"], "Gruvbox Light");
+        assert_eq!(updated["profiles"]["defaults"]["opacity"], 94);
+        assert_eq!(updated["profiles"]["defaults"]["useAcrylic"], true);
+        assert_eq!(
+            updated["profiles"]["defaults"]["font"]["face"],
+            "JetBrainsMono Nerd Font"
+        );
+        assert_eq!(updated["profiles"]["list"], original["profiles"]["list"]);
+
+        let schemes = updated["schemes"].as_array().unwrap();
+        assert_eq!(schemes.len(), 2);
+        assert!(schemes.iter().any(|s| s["name"] == "My Existing Scheme"));
+        assert!(schemes
+            .iter()
+            .any(|s| s["name"] == "Gruvbox Light" && s["background"] == "#FBF1C7"));
+
+        // Second identical apply must be a no-op without extra backup.
+        let changed_again =
+            apply_windows_terminal_theme_to_path(&wt_path, &gruvbox, Some(&backups_dir))
+                .expect("reapply gruvbox-light");
+        assert!(!changed_again);
+        assert_eq!(fs::read_dir(&backups_dir).unwrap().count(), 1);
 
         let _ = fs::remove_dir_all(&dir);
     }

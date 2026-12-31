@@ -165,6 +165,8 @@ O executável final será gerado em `src-tauri\target\release\vellum.exe`.
 
 ## 🗺️ Limitações Conhecidas e Roadmap
 
+Veja o roadmap completo com os critérios de promoção **Alpha → Beta → RC → `v1.0.0`** em **[ROADMAP.md](ROADMAP.md)**.
+
 ### Em aberto / v1.1 (próximos passos)
 - [ ] Inverter ordem em `apply_all` / `apply_theme` para gravar `vellum.toml` somente **após** `apply_profile` concluir com sucesso.
 - [ ] Adicionar `tauri-plugin-opener` para abrir links `homepage` das CLIs no navegador padrão e abrir a pasta de backups pelo app.

@@ -3,6 +3,7 @@ import type {
   ApplyReport,
   EnvironmentDiagnostics,
   ExternalToolInfo,
+  FileDiff,
   ImportSummary,
   OperationResult,
   ProfileInspection,
@@ -80,6 +81,8 @@ export const tauriApi = {
   inspectProfile: () => call<ProfileInspection>("inspect_profile"),
   previewProfile: (config: VellumConfig) =>
     call<string>("preview_profile", { config }),
+  diffProfileApply: (config: VellumConfig) =>
+    call<FileDiff>("diff_profile_apply", { config }),
   applyAll: (config: VellumConfig, migrateReplace: boolean) =>
     call<ApplyReport>("apply_all", { config, migrateReplace }),
   importExistingProfile: (path?: string) =>
@@ -88,6 +91,10 @@ export const tauriApi = {
 
   // Themes
   listThemes: () => call<ThemePreset[]>("list_themes"),
+  saveCustomTheme: (theme: ThemePreset) =>
+    call<ThemePreset>("save_custom_theme", { theme }),
+  deleteCustomTheme: (themeId: string) =>
+    call<void>("delete_custom_theme", { themeId }),
   applyTheme: (themeId: string) =>
     call<ApplyReport>("apply_theme", { themeId }),
 
@@ -105,6 +112,8 @@ export const tauriApi = {
     call<VellumConfig>("import_config_from_file", { path }),
   restoreProfileBackup: (backupPath: string) =>
     call<string>("restore_profile_backup", { backupPath }),
+  diffBackup: (backupPath: string) =>
+    call<FileDiff>("diff_backup", { backupPath }),
 
   // Diagnostics
   getDiagnostics: () => call<EnvironmentDiagnostics>("get_diagnostics"),

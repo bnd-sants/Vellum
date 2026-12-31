@@ -46,11 +46,14 @@ pub fn run() {
             commands::profile::save_config,
             commands::profile::inspect_profile,
             commands::profile::preview_profile,
+            commands::profile::diff_profile_apply,
             commands::profile::apply_all,
             commands::profile::import_existing_profile,
             commands::profile::clear_cache,
             // Themes
             commands::themes::list_themes,
+            commands::themes::save_custom_theme,
+            commands::themes::delete_custom_theme,
             commands::themes::apply_theme,
             // Backup / Export / Import
             commands::backup::export_config,
@@ -58,6 +61,7 @@ pub fn run() {
             commands::backup::import_config_from_content,
             commands::backup::import_config_from_file,
             commands::backup::restore_profile_backup,
+            commands::backup::diff_backup,
             // Diagnostics
             commands::diagnostics::get_diagnostics,
             commands::diagnostics::get_backups_dir,

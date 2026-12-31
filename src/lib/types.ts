@@ -97,6 +97,7 @@ export interface ThemeConfig {
   sync_fzf: boolean;
   sync_omp: boolean;
   sync_psreadline: boolean;
+  sync_windows_terminal: boolean;
   custom_themes: ThemePreset[];
 }
 
@@ -210,6 +211,24 @@ export interface ImportSummary {
   detected_features: string[];
   line_count: number;
   warnings: string[];
+}
+
+export interface DiffLine {
+  kind: "same" | "add" | "remove";
+  old_line: number | null;
+  new_line: number | null;
+  text: string;
+}
+
+export interface FileDiff {
+  old_label: string;
+  new_label: string;
+  lines: DiffLine[];
+  added: number;
+  removed: number;
+  unchanged: number;
+  is_identical: boolean;
+  truncated: boolean;
 }
 
 export interface DiagnosticCheck {

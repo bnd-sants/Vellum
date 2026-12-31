@@ -273,6 +273,8 @@ pub struct ThemeConfig {
     pub sync_omp: bool,
     #[serde(default = "default_true")]
     pub sync_psreadline: bool,
+    #[serde(default = "default_true")]
+    pub sync_windows_terminal: bool,
     #[serde(default)]
     pub custom_themes: Vec<ThemePreset>,
 }
@@ -286,6 +288,7 @@ impl Default for ThemeConfig {
             sync_fzf: true,
             sync_omp: true,
             sync_psreadline: true,
+            sync_windows_terminal: true,
             custom_themes: Vec::new(),
         }
     }
