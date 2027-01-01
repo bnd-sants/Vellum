@@ -657,6 +657,7 @@ export const App: React.FC = () => {
         {route === "cheatsheet" && (
           <CheatsheetPage
             items={draftConfig.cheatsheet}
+            profile={draftConfig.profile}
             onChange={handleUpdateCheatsheet}
           />
         )}

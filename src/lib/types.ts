@@ -248,6 +248,8 @@ export interface DiagnosticCheck {
 export interface EnvironmentDiagnostics {
   checks: DiagnosticCheck[];
   orphaned_path_entries: string[];
+  orphaned_user_entries: string[];
+  orphaned_machine_entries: string[];
   scoop_shims_dir: string;
   scoop_shims_in_path: boolean;
   pwsh_version: string | null;

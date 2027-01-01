@@ -23,16 +23,23 @@ interface DiagnosticsPageProps {
   ) => void;
 }
 
-function buildUserPathCleanupSnippet(orphans: string[]): string {
+function buildUserPathCleanupSnippet(
+  orphans: string[],
+  applyImmediately: boolean,
+): string {
   const escaped = orphans.map((p) => `'${p.replace(/'/g, "''")}'`).join(", ");
+  const applyLine = applyImmediately
+    ? "[Environment]::SetEnvironmentVariable('Path', ($cleaned -join ';'), 'User'); Write-Host 'PATH do usuário atualizado! Clique em Verificar novamente no Vellum.' -ForegroundColor Green"
+    : "# Descomente a linha abaixo depois de revisar para aplicar:\n# [Environment]::SetEnvironmentVariable('Path', ($cleaned -join ';'), 'User')";
   return [
-    "# Execute manualmente em um PowerShell para remover sobras APENAS do PATH do usuário (não altera o sistema):",
+    applyImmediately
+      ? "# Remove as entradas órfãs abaixo APENAS do PATH do usuário (não altera o sistema):"
+      : "# Simulação (dry-run) — não altera nada até descomentar a última linha:",
     `$orphans = @(${escaped})`,
-    "$current = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'",
-    "$cleaned = $current | Where-Object { $_ -and ($orphans -notcontains $_) }",
+    "$current = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ }",
+    "$cleaned = $current | Where-Object { $orphans -notcontains $_ }",
     "Write-Host 'Removidas:' (($current.Count) - ($cleaned.Count))",
-    "# Descomente a linha abaixo depois de revisar para aplicar:",
-    "# [Environment]::SetEnvironmentVariable('Path', ($cleaned -join ';'), 'User')",
+    applyLine,
   ].join("\n");
 }
 
@@ -81,15 +88,24 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
     }
   };
 
-  const handleCopyCleanup = async () => {
-    if (!data || data.orphaned_path_entries.length === 0) return;
+  const handleCopyCleanup = async (applyImmediately: boolean) => {
+    const userOrphans = data?.orphaned_user_entries ?? [];
+    if (userOrphans.length === 0) return;
     try {
       await navigator.clipboard.writeText(
-        buildUserPathCleanupSnippet(data.orphaned_path_entries),
+        buildUserPathCleanupSnippet(userOrphans, applyImmediately),
       );
       setCopiedCleanup(true);
       window.setTimeout(() => setCopiedCleanup(false), 1800);
-      onToast("success", "Script seguro de limpeza copiado");
+      onToast(
+        "success",
+        applyImmediately
+          ? "Script de limpeza (aplicar) copiado"
+          : "Script de simulação (dry-run) copiado",
+        applyImmediately
+          ? "Cole no PowerShell, execute e depois clique em Verificar novamente."
+          : "Ele apenas conta quantas entradas seriam removidas.",
+      );
     } catch {
       onToast("error", "Não foi possível copiar o script");
     }
@@ -265,29 +281,55 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
                     <span>Entradas órfãs no PATH ({data.orphaned_path_entries.length})</span>
                   </h3>
                   <p className="text-[12px] text-muted mt-0.5">
-                    Estas pastas não existem mais no disco. O Vellum nunca altera seu Registro automaticamente — copie o script abaixo para revisar e limpar manualmente se desejar.
+                    Leitura direta do Registro do Windows. O Vellum nunca altera o PATH sozinho — use um dos scripts abaixo e depois clique em <strong>Verificar novamente</strong>.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyCleanup()}
-                  className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px] shrink-0"
-                >
-                  {copiedCleanup ? (
-                    <Check className="w-3.5 h-3.5 text-success" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5 text-accent-2" />
-                  )}
-                  <span>{copiedCleanup ? "Copiado" : "Copiar script de limpeza"}</span>
-                </button>
+                {data.orphaned_user_entries.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCleanup(false)}
+                      className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-muted" />
+                      <span>Simular (dry-run)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCleanup(true)}
+                      className="v-btn-primary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                    >
+                      {copiedCleanup ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedCleanup ? "Copiado" : "Copiar script para limpar"}</span>
+                    </button>
+                  </div>
+                )}
               </div>
               <ul className="space-y-1.5">
-                {data.orphaned_path_entries.map((entry) => (
+                {data.orphaned_user_entries.map((entry) => (
                   <li
-                    key={entry}
-                    className="font-mono text-[12px] px-3 py-1.5 rounded-lg bg-canvas border border-border text-text break-all"
+                    key={`user-${entry}`}
+                    className="flex items-center justify-between gap-3 font-mono text-[12px] px-3 py-1.5 rounded-lg bg-canvas border border-border text-text break-all"
                   >
-                    {entry}
+                    <span>{entry}</span>
+                    <span className="shrink-0 font-sans text-[10.5px] px-2 py-0.5 rounded-full bg-surface border border-border text-muted">
+                      Usuário
+                    </span>
+                  </li>
+                ))}
+                {data.orphaned_machine_entries.map((entry) => (
+                  <li
+                    key={`machine-${entry}`}
+                    className="flex items-center justify-between gap-3 font-mono text-[12px] px-3 py-1.5 rounded-lg bg-canvas border border-border text-text break-all"
+                  >
+                    <span>{entry}</span>
+                    <span className="shrink-0 font-sans text-[10.5px] px-2 py-0.5 rounded-full bg-surface border border-border text-warning">
+                      Sistema (Admin)
+                    </span>
                   </li>
                 ))}
               </ul>
