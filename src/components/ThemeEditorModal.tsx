@@ -2,7 +2,29 @@ import React, { useEffect, useState } from "react";
 import { Loader2, Palette, Save } from "lucide-react";
 import { Modal } from "./Modal";
 import { TerminalPreview } from "./TerminalPreview";
+import { resolveOmpColor } from "../lib/themeUtils";
 import type { ThemePreset } from "../lib/types";
+
+function deriveFzfOpts(theme: ThemePreset): string {
+  const ui = theme.ui_tokens;
+  const info = resolveOmpColor(theme.omp_palette, theme.omp_palette.lavender);
+  const pointer = resolveOmpColor(theme.omp_palette, theme.omp_palette.peach);
+  return [
+    `--color=bg+:${ui.surface_alt},bg:${ui.bg},spinner:${pointer},hl:${ui.danger}`,
+    `--color=fg:${ui.fg},header:${ui.danger},info:${info},pointer:${pointer}`,
+    `--color=marker:${ui.accent_2},fg+:${ui.fg},prompt:${info},hl+:${ui.danger}`,
+    `--color=selected-bg:${ui.surface_alt},border:${ui.border},label:${ui.fg}`,
+    "--height 60% --layout=reverse --border=rounded",
+  ].join(" ");
+}
+
+function derivePsReadLineColors(theme: ThemePreset): ThemePreset["psreadline_colors"] {
+  return {
+    inline_prediction: theme.ui_tokens.muted,
+    list_prediction: theme.ui_tokens.accent,
+    list_prediction_selected: theme.ui_tokens.surface_alt,
+  };
+}
 
 const VERIFIED_SYNTAX_THEMES = [
   "Catppuccin Mocha",
@@ -60,10 +82,12 @@ export const ThemeEditorModal: React.FC<ThemeEditorModalProps> = ({
 }) => {
   const [draft, setDraft] = useState<ThemePreset | null>(null);
   const [saving, setSaving] = useState(false);
+  const [syncAdvanced, setSyncAdvanced] = useState(true);
 
   useEffect(() => {
     if (open && initialTheme) {
       setDraft(structuredClone(initialTheme));
+      setSyncAdvanced(true);
     }
   }, [open, initialTheme]);
 
@@ -87,7 +111,14 @@ export const ThemeEditorModal: React.FC<ThemeEditorModalProps> = ({
     e.preventDefault();
     setSaving(true);
     try {
-      await onSave(draft);
+      const finalTheme: ThemePreset = syncAdvanced
+        ? {
+            ...draft,
+            fzf_opts: deriveFzfOpts(draft),
+            psreadline_colors: derivePsReadLineColors(draft),
+          }
+        : draft;
+      await onSave(finalTheme);
       onClose();
     } finally {
       setSaving(false);
@@ -186,14 +217,24 @@ export const ThemeEditorModal: React.FC<ThemeEditorModalProps> = ({
           </label>
         </div>
 
-        <label className="inline-flex items-center gap-2 text-[12.5px] text-text cursor-pointer">
-          <input
-            type="checkbox"
-            checked={draft.is_dark}
-            onChange={(e) => setDraft({ ...draft, is_dark: e.target.checked })}
-          />
-          <span>Tema escuro</span>
-        </label>
+        <div className="flex flex-wrap items-center gap-5 text-[12.5px] text-text">
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draft.is_dark}
+              onChange={(e) => setDraft({ ...draft, is_dark: e.target.checked })}
+            />
+            <span>Tema escuro</span>
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={syncAdvanced}
+              onChange={(e) => setSyncAdvanced(e.target.checked)}
+            />
+            <span>Derivar cores de <code className="font-mono text-[11px]">fzf</code> e <code className="font-mono text-[11px]">PSReadLine</code> automaticamente</span>
+          </label>
+        </div>
 
         <TerminalPreview theme={draft} />
 

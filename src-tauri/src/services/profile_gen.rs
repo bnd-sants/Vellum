@@ -544,6 +544,67 @@ pub fn preview_profile(cfg: &VellumConfig, theme: &ThemePreset) -> String {
     generate_profile_script(cfg, theme)
 }
 
+/// Maximum number of rotated backups retained per `<prefix>-*.<ext>` group.
+pub const MAX_BACKUPS_PER_PREFIX: usize = 10;
+
+/// Keeps only the `keep` most recent backup files matching `<prefix>-*.<extension>`.
+pub fn prune_backups_for_prefix(
+    backups_dir: &Path,
+    prefix: &str,
+    extension: &str,
+    keep: usize,
+) -> AppResult<usize> {
+    if !backups_dir.exists() {
+        return Ok(0);
+    }
+    let needle = format!("{prefix}-");
+    let mut matching: Vec<(String, PathBuf)> = Vec::new();
+    for entry in fs::read_dir(backups_dir)?.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let ext_ok = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case(extension));
+        if !ext_ok {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if name.starts_with(&needle) {
+            matching.push((name, path));
+        }
+    }
+
+    if matching.len() <= keep {
+        return Ok(0);
+    }
+    // Newest first because timestamps are YYYYMMDD-HHmmss.
+    matching.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut removed = 0usize;
+    for (_, old_path) in matching.into_iter().skip(keep) {
+        if fs::remove_file(old_path).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Rotates `profile-*.ps1`, `omp-*.json`, and `wt-*.json` backups, keeping `keep` per group.
+pub fn prune_all_backups(keep: usize) -> AppResult<usize> {
+    let dir = config_store::backups_dir()?;
+    let mut total = 0usize;
+    total += prune_backups_for_prefix(&dir, "profile", "ps1", keep)?;
+    total += prune_backups_for_prefix(&dir, "omp", "json", keep)?;
+    total += prune_backups_for_prefix(&dir, "wt", "json", keep)?;
+    Ok(total)
+}
+
 pub(crate) fn backup_file_to_dir(
     source_path: &Path,
     backups_dir: &Path,
@@ -564,6 +625,7 @@ pub(crate) fn backup_file_to_dir(
     }
 
     fs::copy(source_path, &candidate)?;
+    let _ = prune_backups_for_prefix(backups_dir, prefix, extension, MAX_BACKUPS_PER_PREFIX);
     Ok(Some(candidate))
 }
 

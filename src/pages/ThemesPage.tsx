@@ -13,7 +13,7 @@ import {
 import { TerminalPreview } from "../components/TerminalPreview";
 import { ThemeEditorModal } from "../components/ThemeEditorModal";
 import { Toggle } from "../components/Toggle";
-import { tauriApi } from "../lib/tauri";
+import { formatError, tauriApi } from "../lib/tauri";
 import { resolveOmpColor } from "../lib/themeUtils";
 import type { ThemeConfig, ThemePreset, VellumConfig } from "../lib/types";
 
@@ -101,7 +101,7 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
       await onRefreshThemes();
       onToast("success", `Tema "${saved.name}" salvo`, `~/.config/vellum/themes/${saved.id}.toml`);
     } catch (err) {
-      onToast("error", "Falha ao salvar tema customizado", String(err));
+      onToast("error", "Falha ao salvar tema customizado", formatError(err));
       throw err;
     }
   };
@@ -113,7 +113,7 @@ export const ThemesPage: React.FC<ThemesPageProps> = ({
       await onRefreshThemes();
       onToast("success", `Tema "${theme.name}" removido`);
     } catch (err) {
-      onToast("error", "Não foi possível excluir tema", String(err));
+      onToast("error", "Não foi possível excluir tema", formatError(err));
     } finally {
       setDeletingId(null);
     }

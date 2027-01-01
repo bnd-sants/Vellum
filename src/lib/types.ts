@@ -231,6 +231,13 @@ export interface FileDiff {
   truncated: boolean;
 }
 
+export interface BootTimingReport {
+  no_profile_ms: number;
+  with_profile_ms: number;
+  profile_overhead_ms: number;
+  status: "fast" | "moderate" | "slow";
+}
+
 export interface DiagnosticCheck {
   id: string;
   label: string;

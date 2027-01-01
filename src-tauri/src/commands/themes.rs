@@ -36,7 +36,17 @@ pub async fn delete_custom_theme(
             "Não é possível excluir o tema que está ativo. Ative outro tema primeiro.".to_string(),
         ));
     }
-    theme_store::delete_custom_theme(&theme_id)
+    let deleted_name = theme_store::list_custom_themes()
+        .ok()
+        .and_then(|list| list.into_iter().find(|t| t.id == theme_id).map(|t| t.name));
+    theme_store::delete_custom_theme(&theme_id)?;
+    if let Some(name) = deleted_name {
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::services::theme_apply::remove_windows_terminal_scheme(&name)
+        })
+        .await;
+    }
+    Ok(())
 }
 
 #[tauri::command]

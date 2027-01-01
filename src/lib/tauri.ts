@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ApplyReport,
+  BootTimingReport,
   EnvironmentDiagnostics,
   ExternalToolInfo,
   FileDiff,
@@ -14,12 +15,18 @@ import type {
   VellumConfig,
 } from "./types";
 
-export interface VellumIpcError {
-  code?: string;
-  message: string;
+export class VellumError extends Error {
+  public readonly code: string | null;
+
+  constructor(message: string, code: string | null = null) {
+    super(message);
+    this.name = "VellumError";
+    this.code = code;
+  }
 }
 
 export function getErrorCode(err: unknown): string | null {
+  if (err instanceof VellumError) return err.code;
   if (err && typeof err === "object" && "code" in err) {
     const code = (err as { code?: unknown }).code;
     return typeof code === "string" ? code : null;
@@ -40,7 +47,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   try {
     return await invoke<T>(cmd, args);
   } catch (err) {
-    throw new Error(formatError(err));
+    throw new VellumError(formatError(err), getErrorCode(err));
   }
 }
 
@@ -114,8 +121,11 @@ export const tauriApi = {
     call<string>("restore_profile_backup", { backupPath }),
   diffBackup: (backupPath: string) =>
     call<FileDiff>("diff_backup", { backupPath }),
+  pruneBackups: (keepPerPrefix?: number) =>
+    call<number>("prune_backups", { keepPerPrefix: keepPerPrefix ?? null }),
 
   // Diagnostics
   getDiagnostics: () => call<EnvironmentDiagnostics>("get_diagnostics"),
   getBackupsDir: () => call<string>("get_backups_dir"),
+  measureBootTime: () => call<BootTimingReport>("measure_boot_time"),
 };

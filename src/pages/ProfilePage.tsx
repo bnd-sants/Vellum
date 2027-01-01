@@ -19,7 +19,7 @@ import { DiffViewer } from "../components/DiffViewer";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
 import { formatBytes } from "../lib/themeUtils";
-import { tauriApi } from "../lib/tauri";
+import { formatError, tauriApi } from "../lib/tauri";
 import type {
   FileDiff,
   ImportSummary,
@@ -78,7 +78,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       setProfileDiff(result);
     } catch (err) {
       if (reqId !== diffSeqRef.current) return;
-      setDiffError(err instanceof Error ? err.message : String(err));
+      setDiffError(formatError(err));
     } finally {
       if (reqId === diffSeqRef.current) {
         setLoadingDiff(false);
@@ -96,7 +96,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       setPreviewCode(code);
     } catch (err) {
       if (reqId !== previewSeqRef.current) return;
-      setPreviewError(err instanceof Error ? err.message : String(err));
+      setPreviewError(formatError(err));
     } finally {
       if (reqId === previewSeqRef.current) {
         setLoadingPreview(false);
@@ -119,7 +119,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       const summary = await tauriApi.importExistingProfile(customPath);
       setImportSummary(summary);
     } catch (err) {
-      onToast("error", "Falha ao importar perfil", err instanceof Error ? err.message : String(err));
+      onToast("error", "Falha ao importar perfil", formatError(err));
     } finally {
       setImporting(false);
     }
@@ -136,7 +136,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         await handleImportExisting(selected);
       }
     } catch (err) {
-      onToast("error", "Não foi possível abrir o seletor de arquivo", String(err));
+      onToast("error", "Não foi possível abrir o seletor de arquivo", formatError(err));
     }
   };
 
