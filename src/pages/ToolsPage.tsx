@@ -180,7 +180,6 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
       <section className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {providers.map((provider) => {
           const isSelected = provider.id === activeProviderId;
-          const isComingSoon = !provider.available && provider.id === "github";
           return (
             <button
               key={provider.id}
@@ -212,7 +211,7 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
                   </span>
                 ) : (
                   <span className="v-tint-warning border rounded-full px-2 py-0.5 text-[10.5px] font-medium">
-                    {isComingSoon ? "Em breve (v2)" : "Indisponível"}
+                    Indisponível
                   </span>
                 )}
               </div>

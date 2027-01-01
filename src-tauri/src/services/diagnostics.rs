@@ -315,6 +315,30 @@ pub fn run_diagnostics(cfg: &VellumConfig) -> AppResult<EnvironmentDiagnostics> 
         },
     });
 
+    if let Ok(vdir) = config_store::vellum_dir() {
+        let managed_bin = vdir.join("managed").join("bin");
+        if managed_bin.exists() {
+            let managed_bin_str = managed_bin.to_string_lossy().into_owned();
+            let in_path = path_contains_dir(&combined_path, &managed_bin_str);
+            checks.push(DiagnosticCheck {
+                id: "vellum-managed-bin".to_string(),
+                label: "Binários Vellum (GitHub Releases)".to_string(),
+                status: if in_path {
+                    "ok".to_string()
+                } else {
+                    "warning".to_string()
+                },
+                detail: if in_path {
+                    format!("Ativo no PATH do Windows: {managed_bin_str}")
+                } else {
+                    format!(
+                        "Adicione '{managed_bin_str}' ao PATH do usuário para chamar binários instalados via GitHub Releases."
+                    )
+                },
+            });
+        }
+    }
+
     Ok(EnvironmentDiagnostics {
         checks,
         orphaned_path_entries,
