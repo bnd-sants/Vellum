@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { openPath } from "@tauri-apps/plugin-opener";
 import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
+import { CommandPalette } from "./components/CommandPalette";
 import { Layout } from "./components/Layout";
 import {
   ToastContainer,
   type ToastKind,
   type ToastMessage,
 } from "./components/Toast";
-import { tauriApi } from "./lib/tauri";
+import { ToolDemoModal } from "./components/ToolDemoModal";
+import { WelcomeModal } from "./components/WelcomeModal";
+import { formatError, tauriApi } from "./lib/tauri";
 import { applyUiTokensToRoot, deepEqualJson } from "./lib/themeUtils";
 import type {
   AppRoute,
@@ -28,6 +32,9 @@ import { DiagnosticsPage } from "./pages/DiagnosticsPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { ThemesPage } from "./pages/ThemesPage";
 import { ToolsPage } from "./pages/ToolsPage";
+
+const APP_VERSION = "0.6.0-beta.2";
+const ONBOARDING_STORAGE_KEY = "vellum.onboarding.done.v1";
 
 export const App: React.FC = () => {
   const [route, setRoute] = useState<AppRoute>("tools");
@@ -56,6 +63,17 @@ export const App: React.FC = () => {
   const [applyingThemeId, setApplyingThemeId] = useState<string | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
 
+  const [showPalette, setShowPalette] = useState(false);
+  const [previewTool, setPreviewTool] = useState<ToolSpec | null>(null);
+  const [showWelcome, setShowWelcome] = useState(false);
+  const [dontShowWelcomeAgain, setDontShowWelcomeAgain] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(ONBOARDING_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastSeq = useRef(1);
 
@@ -82,7 +100,7 @@ export const App: React.FC = () => {
       pushToast(
         "warning",
         "Não foi possível inspecionar o perfil",
-        err instanceof Error ? err.message : String(err),
+        formatError(err),
       );
     }
   }, [pushToast]);
@@ -98,7 +116,7 @@ export const App: React.FC = () => {
           pushToast(
             "error",
             "Falha ao consultar ferramentas",
-            err instanceof Error ? err.message : String(err),
+            formatError(err),
           );
         }
       } finally {
@@ -134,9 +152,17 @@ export const App: React.FC = () => {
         themeList.find((t) => t.id === cfg.theme.active_theme_id) ?? themeList[0];
       if (active) applyUiTokensToRoot(active);
 
+      try {
+        if (window.localStorage.getItem(ONBOARDING_STORAGE_KEY) !== "1") {
+          setShowWelcome(true);
+        }
+      } catch {
+        // ignore storage errors
+      }
+
       void loadStatuses(cfg.active_provider || "scoop", true);
     } catch (err) {
-      setBootError(err instanceof Error ? err.message : String(err));
+      setBootError(formatError(err));
     } finally {
       setBootLoading(false);
     }
@@ -158,17 +184,29 @@ export const App: React.FC = () => {
     return !deepEqualJson(savedConfig, draftConfig);
   }, [savedConfig, draftConfig]);
 
-  const activeThemeName = useMemo(() => {
-    if (!draftConfig) return "—";
-    return (
-      themes.find((t) => t.id === draftConfig.theme.active_theme_id)?.name ??
-      draftConfig.theme.active_theme_id
-    );
+  const activeThemePreset = useMemo(() => {
+    if (!draftConfig) return null;
+    return themes.find((t) => t.id === draftConfig.theme.active_theme_id) ?? null;
   }, [themes, draftConfig]);
+
+  const activeThemeName =
+    activeThemePreset?.name ?? draftConfig?.theme.active_theme_id ?? "—";
+  const activeThemeAccent =
+    activeThemePreset?.ui_tokens.accent ?? "var(--v-accent)";
+
+  const installedCount = useMemo(
+    () => statuses.filter((s) => s.installed).length,
+    [statuses],
+  );
 
   const updatesCount = useMemo(
     () => statuses.filter((s) => s.installed && s.update_available).length,
     [statuses],
+  );
+
+  const activeProvider = useMemo(
+    () => providers.find((p) => p.id === selectedProviderId) ?? null,
+    [providers, selectedProviderId],
   );
 
   const executeApply = useCallback(
@@ -203,11 +241,7 @@ export const App: React.FC = () => {
           );
         }
       } catch (err) {
-        pushToast(
-          "error",
-          "Falha ao aplicar configurações",
-          err instanceof Error ? err.message : String(err),
-        );
+        pushToast("error", "Falha ao aplicar configurações", formatError(err));
       } finally {
         setIsApplying(false);
       }
@@ -224,10 +258,21 @@ export const App: React.FC = () => {
     void executeApply(false);
   }, [draftConfig, isApplying, inspection, executeApply]);
 
-  // Global Ctrl+S shortcut (ignore when a modal dialog is open)
+  // Global shortcuts: Ctrl+K (Command Palette) & Ctrl+S (Apply)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (showLegacyModal || document.querySelector('[role="dialog"]')) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowPalette((prev) => !prev);
+        return;
+      }
+      if (
+        showLegacyModal ||
+        showPalette ||
+        showWelcome ||
+        previewTool !== null ||
+        document.querySelector('[role="dialog"]')
+      ) {
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
@@ -237,12 +282,34 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleRequestApply, showLegacyModal]);
+  }, [handleRequestApply, showLegacyModal, showPalette, showWelcome, previewTool]);
 
   const handleDiscardChanges = () => {
     if (!savedConfig) return;
     setDraftConfig(savedConfig);
     pushToast("info", "Alterações descartadas");
+  };
+
+  const handleOpenBackupsFolder = async () => {
+    try {
+      const dir = await tauriApi.getBackupsDir();
+      await openPath(dir);
+    } catch (err) {
+      pushToast("error", "Não foi possível abrir a pasta de backups", formatError(err));
+    }
+  };
+
+  const handleToggleDontShowWelcome = (value: boolean) => {
+    setDontShowWelcomeAgain(value);
+    try {
+      if (value) {
+        window.localStorage.setItem(ONBOARDING_STORAGE_KEY, "1");
+      } else {
+        window.localStorage.removeItem(ONBOARDING_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
   };
 
   // Tool handlers
@@ -267,11 +334,7 @@ export const App: React.FC = () => {
         pushToast("success", "Todas as ferramentas estão atualizadas");
       }
     } catch (err) {
-      pushToast(
-        "error",
-        "Falha ao verificar atualizações",
-        err instanceof Error ? err.message : String(err),
-      );
+      pushToast("error", "Falha ao verificar atualizações", formatError(err));
     } finally {
       setCheckingUpdates(false);
     }
@@ -305,11 +368,7 @@ export const App: React.FC = () => {
         syncManagedAfterToolChange(),
       ]);
     } catch (err) {
-      pushToast(
-        "error",
-        `Erro ao instalar ${toolId}`,
-        err instanceof Error ? err.message : String(err),
-      );
+      pushToast("error", `Erro ao instalar ${toolId}`, formatError(err));
     } finally {
       setBusyToolId(null);
     }
@@ -326,11 +385,7 @@ export const App: React.FC = () => {
       );
       await loadStatuses(selectedProviderId, true);
     } catch (err) {
-      pushToast(
-        "error",
-        `Erro ao atualizar ${toolId}`,
-        err instanceof Error ? err.message : String(err),
-      );
+      pushToast("error", `Erro ao atualizar ${toolId}`, formatError(err));
     } finally {
       setBusyToolId(null);
     }
@@ -358,11 +413,7 @@ export const App: React.FC = () => {
       }
       await loadStatuses(selectedProviderId, true);
     } catch (err) {
-      pushToast(
-        "error",
-        "Falha ao atualizar ferramentas",
-        err instanceof Error ? err.message : String(err),
-      );
+      pushToast("error", "Falha ao atualizar ferramentas", formatError(err));
     } finally {
       setUpdatingAll(false);
     }
@@ -382,11 +433,7 @@ export const App: React.FC = () => {
         syncManagedAfterToolChange(),
       ]);
     } catch (err) {
-      pushToast(
-        "error",
-        `Erro ao remover ${toolId}`,
-        err instanceof Error ? err.message : String(err),
-      );
+      pushToast("error", `Erro ao remover ${toolId}`, formatError(err));
     } finally {
       setBusyToolId(null);
     }
@@ -448,11 +495,7 @@ export const App: React.FC = () => {
         `${removed} arquivo(s) removido(s) do cache do PowerShell.`,
       );
     } catch (err) {
-      pushToast(
-        "error",
-        "Falha ao limpar cache",
-        err instanceof Error ? err.message : String(err),
-      );
+      pushToast("error", "Falha ao limpar cache", formatError(err));
     } finally {
       setClearingCache(false);
     }
@@ -465,10 +508,18 @@ export const App: React.FC = () => {
     );
   };
 
+  const handlePreviewThemeDraft = (theme: ThemePreset) => {
+    applyUiTokensToRoot(theme);
+    setDraftConfig((prev) =>
+      prev
+        ? { ...prev, theme: { ...prev.theme, active_theme_id: theme.id } }
+        : prev,
+    );
+  };
+
   const handleApplyTheme = async (theme: ThemePreset) => {
     if (!draftConfig || !savedConfig) return;
 
-    // Respeita o modal de migração segura caso o perfil ainda seja legado
     if (inspection?.has_legacy_content && !inspection?.uses_managed_loader) {
       setDraftConfig((prev) =>
         prev
@@ -521,11 +572,7 @@ export const App: React.FC = () => {
         );
       }
     } catch (err) {
-      pushToast(
-        "error",
-        `Falha ao aplicar tema "${theme.name}"`,
-        err instanceof Error ? err.message : String(err),
-      );
+      pushToast("error", `Falha ao aplicar tema "${theme.name}"`, formatError(err));
     } finally {
       setApplyingThemeId(null);
     }
@@ -588,6 +635,10 @@ export const App: React.FC = () => {
     );
   }
 
+  const previewStatus = previewTool
+    ? statuses.find((s) => s.id === previewTool.id) ?? null
+    : null;
+
   return (
     <>
       <Layout
@@ -598,8 +649,28 @@ export const App: React.FC = () => {
         onRequestApply={handleRequestApply}
         onDiscardChanges={handleDiscardChanges}
         activeThemeName={activeThemeName}
+        activeThemeAccent={activeThemeAccent}
         managedCount={draftConfig.tools.managed.length}
+        installedCount={installedCount}
+        totalCatalogCount={catalog.length}
         updatesCount={updatesCount}
+        themesCount={themes.length}
+        cheatsheetCount={draftConfig.cheatsheet.length}
+        providers={providers}
+        activeProviderId={selectedProviderId}
+        onSelectProvider={handleSelectProvider}
+        loadingStatuses={loadingStatuses}
+        checkingUpdates={checkingUpdates}
+        updatingAll={updatingAll}
+        clearingCache={clearingCache}
+        onRefreshStatuses={() => void loadStatuses(selectedProviderId)}
+        onCheckUpdates={() => void handleCheckUpdates()}
+        onUpdateAll={() => void handleUpdateAll()}
+        onClearCache={() => void handleClearCache()}
+        onOpenBackupsFolder={() => void handleOpenBackupsFolder()}
+        onOpenCommandPalette={() => setShowPalette(true)}
+        onOpenWelcome={() => setShowWelcome(true)}
+        appVersion={APP_VERSION}
         inspection={inspection}
         showLegacyModal={showLegacyModal}
         onCloseLegacyModal={() => setShowLegacyModal(false)}
@@ -623,6 +694,7 @@ export const App: React.FC = () => {
             onUpdateTool={(id) => void handleUpdateTool(id)}
             onUpdateAll={() => void handleUpdateAll()}
             onUninstallTool={(id) => void handleUninstallTool(id)}
+            onPreviewTool={(tool) => setPreviewTool(tool)}
           />
         )}
 
@@ -675,6 +747,50 @@ export const App: React.FC = () => {
 
         {route === "diagnostics" && <DiagnosticsPage onToast={pushToast} />}
       </Layout>
+
+      <CommandPalette
+        open={showPalette}
+        onClose={() => setShowPalette(false)}
+        catalog={catalog}
+        themes={themes}
+        providers={providers}
+        activeProviderId={selectedProviderId}
+        onNavigate={setRoute}
+        onPreviewTool={(tool) => setPreviewTool(tool)}
+        onApplyTheme={(theme) => void handleApplyTheme(theme)}
+        onSelectProvider={handleSelectProvider}
+        onOpenWelcome={() => setShowWelcome(true)}
+        onRequestApply={handleRequestApply}
+        onCheckUpdates={() => void handleCheckUpdates()}
+        onRefreshStatuses={() => void loadStatuses(selectedProviderId)}
+      />
+
+      <ToolDemoModal
+        tool={previewTool}
+        status={previewStatus}
+        providerAvailable={activeProvider?.available ?? false}
+        canInstall={activeProvider?.capabilities.can_install ?? false}
+        isBusy={previewTool !== null && busyToolId === previewTool.id}
+        onClose={() => setPreviewTool(null)}
+        onInstall={(id) => void handleInstallTool(id)}
+      />
+
+      <WelcomeModal
+        open={showWelcome}
+        providers={providers}
+        activeProviderId={selectedProviderId}
+        themes={themes}
+        activeThemeId={draftConfig.theme.active_theme_id}
+        dontShowAgain={dontShowWelcomeAgain}
+        onToggleDontShowAgain={handleToggleDontShowWelcome}
+        onSelectProvider={handleSelectProvider}
+        onPreviewTheme={handlePreviewThemeDraft}
+        onNavigateAndClose={(target) => {
+          setShowWelcome(false);
+          setRoute(target);
+        }}
+        onClose={() => setShowWelcome(false)}
+      />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </>

@@ -3,18 +3,23 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   ArrowUpCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   ExternalLink,
   HardDrive,
+  LayoutGrid,
+  List,
   Loader2,
   Lock,
-  RefreshCw,
+  Play,
   Search,
   ShieldAlert,
   Trash2,
   X,
 } from "lucide-react";
 import { Modal } from "../components/Modal";
+import { getToolDemo } from "../lib/toolDemos";
 import type {
   ExternalToolInfo,
   ProviderInfo,
@@ -39,9 +44,11 @@ interface ToolsPageProps {
   onUpdateTool: (toolId: string) => void;
   onUpdateAll: () => void;
   onUninstallTool: (toolId: string) => void;
+  onPreviewTool: (tool: ToolSpec) => void;
 }
 
 type StatusFilter = "all" | "installed" | "updates" | "missing";
+type ViewMode = "list" | "grid";
 
 export const ToolsPage: React.FC<ToolsPageProps> = ({
   providers,
@@ -54,16 +61,17 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
   checkingUpdates,
   updatingAll,
   busyToolId,
-  onRefreshStatuses,
-  onCheckUpdates,
   onInstallTool,
   onUpdateTool,
   onUninstallTool,
   onUpdateAll,
+  onPreviewTool,
 }) => {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("Todas");
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [showExternal, setShowExternal] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState<ToolSpec | null>(null);
 
   const statusMap = useMemo(() => {
@@ -117,322 +125,333 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
 
   const activeProvider = providers.find((p) => p.id === activeProviderId);
   const providerAvailable = activeProvider?.available ?? false;
-  const anyBusy = loadingStatuses || checkingUpdates || updatingAll || busyToolId !== null;
+  const anyBusy =
+    loadingStatuses || checkingUpdates || updatingAll || busyToolId !== null;
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
+    <div className="space-y-5">
+      {/* Prism-inspired Page Title + Segmented Tabs + View Toggle */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-[24px] font-bold tracking-tight text-text">
+          <h2 className="text-[22px] font-bold tracking-tight text-text leading-tight">
             Ferramentas CLI
           </h2>
-          <p className="mt-1 text-[13.5px] text-muted">
-            Instale, atualize e monitore as ferramentas gerenciadas do seu terminal.
+          <p className="mt-1 text-[12.5px] text-muted v-tabular">
+            {counts.total} no catálogo · {counts.installed} instalada(s)
+            {counts.updates > 0 ? ` · ${counts.updates} atualização(ões)` : ""}
+            {" · "}clique em <strong className="text-text/90 font-medium">Demo</strong> para ver cada ferramenta em ação
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onRefreshStatuses}
-            disabled={anyBusy}
-            className="v-btn-secondary flex items-center gap-2 px-3 py-2 text-[13px]"
-            title="Recarregar status local"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingStatuses ? "animate-spin" : ""}`} />
-            <span>Recarregar</span>
-          </button>
+          <div className="v-segmented">
+            {(
+              [
+                { id: "all", label: "Todas", count: counts.total },
+                { id: "installed", label: "Instaladas", count: counts.installed },
+                { id: "updates", label: "Atualizações", count: counts.updates },
+                { id: "missing", label: "Ausentes", count: counts.missing },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                data-active={statusFilter === tab.id}
+                onClick={() => setStatusFilter(tab.id)}
+                className="v-segmented-item"
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`v-tabular font-mono text-[11px] ${
+                    tab.id === "updates" && tab.count > 0
+                      ? "text-warning font-semibold"
+                      : statusFilter === tab.id
+                        ? "text-accent"
+                        : "text-muted/80"
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            ))}
+          </div>
 
-          <button
-            type="button"
-            onClick={onCheckUpdates}
-            disabled={anyBusy || !providerAvailable}
-            className="v-btn-secondary flex items-center gap-2 px-3.5 py-2 text-[13px]"
-          >
-            {checkingUpdates ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <ArrowUpCircle className="w-3.5 h-3.5 text-accent-2" />
-            )}
-            <span>Verificar atualizações</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onUpdateAll}
-            disabled={anyBusy || !providerAvailable || counts.updates === 0}
-            className="v-btn-primary flex items-center gap-2 px-3.5 py-2 text-[13px]"
-          >
-            {updatingAll ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Download className="w-3.5 h-3.5" />
-            )}
-            <span>
-              Atualizar tudo{counts.updates > 0 ? ` (${counts.updates})` : ""}
-            </span>
-          </button>
+          <div className="v-segmented">
+            <button
+              type="button"
+              data-active={viewMode === "grid"}
+              onClick={() => setViewMode("grid")}
+              className="v-segmented-item px-2"
+              title="Visualização em cards"
+              aria-label="Visualização em cards"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-active={viewMode === "list"}
+              onClick={() => setViewMode("list")}
+              className="v-segmented-item px-2"
+              title="Visualização em tabela"
+              aria-label="Visualização em tabela"
+            >
+              <List className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Provider Switcher */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {providers.map((provider) => {
-          const isSelected = provider.id === activeProviderId;
-          return (
-            <button
-              key={provider.id}
-              type="button"
-              onClick={() => onSelectProvider(provider.id)}
-              className="v-card p-3.5 text-left transition-all"
-              style={
-                isSelected
-                  ? {
-                      borderColor: "var(--v-accent)",
-                      boxShadow:
-                        "0 0 0 1px color-mix(in srgb, var(--v-accent) 40%, transparent)",
-                    }
-                  : undefined
-              }
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <HardDrive
-                    className={`w-4 h-4 ${isSelected ? "text-accent" : "text-muted"}`}
-                  />
-                  <span className="text-[14px] font-semibold text-text">
-                    {provider.display_name}
-                  </span>
-                </div>
-                {provider.available ? (
-                  <span className="v-tint-success border rounded-full px-2 py-0.5 text-[10.5px] font-medium">
-                    Disponível
-                  </span>
-                ) : (
-                  <span className="v-tint-warning border rounded-full px-2 py-0.5 text-[10.5px] font-medium">
-                    Indisponível
-                  </span>
-                )}
-              </div>
-              <p className="mt-1.5 text-[12px] text-muted leading-relaxed">
-                {provider.description}
-              </p>
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
-                {provider.capabilities.can_install && (
-                  <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-canvas border border-border text-muted">
-                    Instalar
-                  </span>
-                )}
-                {provider.capabilities.can_update && (
-                  <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-canvas border border-border text-muted">
-                    Atualizar
-                  </span>
-                )}
+      {/* Compact Provider Strip + Inline Filter/Search */}
+      <section className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {providers.map((provider) => {
+            const isSelected = provider.id === activeProviderId;
+            return (
+              <button
+                key={provider.id}
+                type="button"
+                onClick={() => onSelectProvider(provider.id)}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[12px] transition-all"
+                style={
+                  isSelected
+                    ? {
+                        backgroundColor:
+                          "color-mix(in srgb, var(--v-accent) 14%, var(--v-surface))",
+                        borderColor:
+                          "color-mix(in srgb, var(--v-accent) 55%, transparent)",
+                        color: "var(--v-fg)",
+                      }
+                    : {
+                        backgroundColor: "var(--v-surface)",
+                        borderColor:
+                          "color-mix(in srgb, var(--v-border) 70%, transparent)",
+                        color: "var(--v-muted)",
+                      }
+                }
+                title={provider.description}
+              >
+                <HardDrive
+                  className={`w-3.5 h-3.5 ${isSelected ? "text-accent" : ""}`}
+                />
+                <span className="font-medium">{provider.display_name}</span>
                 {provider.capabilities.supports_parallel_download && (
-                  <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-canvas border border-border text-accent-2">
-                    Download paralelo
-                  </span>
-                )}
-                {provider.capabilities.supports_sha256_verify && (
-                  <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-canvas border border-border text-accent">
+                  <span className="v-tint-accent-2 border rounded px-1 py-0.2 text-[9.5px] font-mono">
                     SHA-256
                   </span>
                 )}
-              </div>
-            </button>
-          );
-        })}
-      </section>
-
-      {/* Summary metrics + Search / Filters */}
-      <section className="v-card p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar ferramenta, binário, bucket…"
-              className="v-input w-full pl-9 pr-8 py-2 text-[13px]"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted hover:text-text"
-                aria-label="Limpar busca"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1 bg-canvas border border-border rounded-xl p-1">
-            {(
-              [
-                { id: "all", label: `Todas (${counts.total})` },
-                { id: "installed", label: `Instaladas (${counts.installed})` },
-                { id: "updates", label: `Atualizações (${counts.updates})` },
-                { id: "missing", label: `Ausentes (${counts.missing})` },
-              ] as const
-            ).map((tab) => {
-              const active = statusFilter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setStatusFilter(tab.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[12px] font-medium transition-colors ${
-                    active
-                      ? "bg-surface-alt text-text"
-                      : "text-muted hover:text-text"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {categories.map((cat) => {
-            const active = categoryFilter === cat;
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategoryFilter(cat)}
-                className={`px-2.5 py-1 rounded-full text-[11.5px] border transition-colors ${
-                  active
-                    ? "v-tint-accent font-medium"
-                    : "bg-canvas border-border text-muted hover:text-text"
-                }`}
-              >
-                {cat}
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{
+                    backgroundColor: provider.available
+                      ? "var(--v-success)"
+                      : "var(--v-warning)",
+                  }}
+                />
               </button>
             );
           })}
+
+          {counts.updates > 0 && providerAvailable && (
+            <button
+              type="button"
+              onClick={onUpdateAll}
+              disabled={anyBusy}
+              className="v-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+            >
+              {updatingAll ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span>Atualizar tudo ({counts.updates})</span>
+            </button>
+          )}
+        </div>
+
+        <div className="relative w-full sm:w-[240px]">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted pointer-events-none" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filtrar ferramentas…"
+            className="v-input w-full pl-8 pr-7 py-1.5 text-[12.5px]"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-text"
+              aria-label="Limpar busca"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </section>
 
+      {/* Category pills */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {categories.map((cat) => {
+          const active = categoryFilter === cat;
+          return (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCategoryFilter(cat)}
+              className={`px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
+                active
+                  ? "v-tint-accent font-medium"
+                  : "bg-surface/60 border-border/70 text-muted hover:text-text"
+              }`}
+            >
+              {cat}
+            </button>
+          );
+        })}
+        {loadingStatuses && (
+          <span className="ml-auto inline-flex items-center gap-1.5 text-[11.5px] text-muted">
+            <Loader2 className="w-3 h-3 animate-spin text-accent" />
+            Atualizando status…
+          </span>
+        )}
+      </div>
+
       {/* Unavailable provider notice */}
       {activeProvider && !activeProvider.available && (
-        <div className="v-tint-warning border rounded-xl p-3.5 flex items-start gap-3 text-[13px]">
+        <div className="v-tint-warning border rounded-xl p-3.5 flex items-start gap-3 text-[12.5px]">
           <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
           <div>
             <p className="font-semibold">
-              {activeProvider.display_name} ainda não está disponível para operações
+              {activeProvider.display_name} não está disponível nesta máquina
             </p>
             <p className="text-[12px] opacity-90 mt-0.5">
-              O catálogo continua visível abaixo. Selecione o provider{" "}
-              <strong>Scoop</strong> para instalar, atualizar ou remover ferramentas agora.
+              Alterne para <strong>GitHub Releases</strong> (motor próprio, zero dependência) ou instale o Scoop.
             </p>
           </div>
         </div>
       )}
 
-      {/* Managed tools grid */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-[14px] font-semibold text-text">
-            Catálogo gerenciado ({filteredTools.length})
-          </h3>
-          {loadingStatuses && (
-            <span className="flex items-center gap-1.5 text-[12px] text-muted">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              Consultando status…
-            </span>
-          )}
+      {/* Main list / grid */}
+      {filteredTools.length === 0 ? (
+        <div className="v-card p-10 text-center space-y-2">
+          <p className="text-[13.5px] font-medium text-text">
+            Nenhuma ferramenta encontrada
+          </p>
+          <p className="text-[12.5px] text-muted">
+            Tente limpar a busca ou escolher outra categoria acima.
+          </p>
         </div>
-
-        {filteredTools.length === 0 ? (
-          <div className="v-card p-8 text-center text-[13px] text-muted">
-            Nenhuma ferramenta encontrada com os filtros atuais.
+      ) : viewMode === "list" ? (
+        /* Prism-inspired sleek table view */
+        <section className="v-card overflow-hidden">
+          <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_92px_124px_104px_168px] gap-3 px-4 py-2.5 border-b border-border/70 text-[11.5px] font-medium text-muted bg-surface/50">
+            <span>Ferramenta</span>
+            <span>Binário</span>
+            <span>Status</span>
+            <span>Versão</span>
+            <span className="text-right">Ações</span>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+
+          <div className="divide-y divide-border/55">
             {filteredTools.map((tool) => {
               const st = statusMap.get(tool.id);
               const isInstalled = st?.installed ?? false;
               const hasUpdate = st?.update_available ?? false;
               const isBusy = busyToolId === tool.id || updatingAll;
+              const hasDemo = getToolDemo(tool.id) !== null;
 
               return (
-                <article
+                <div
                   key={tool.id}
-                  className="v-card p-4 flex flex-col justify-between gap-3 hover:border-accent transition-colors"
+                  className="group grid grid-cols-1 md:grid-cols-[minmax(0,2.2fr)_92px_124px_104px_168px] gap-3 items-center px-4 py-3 hover:bg-surface-alt/35 transition-colors"
                 >
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h4 className="text-[15px] font-semibold text-text leading-tight">
-                            {tool.display_name}
-                          </h4>
-                          <code className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-canvas border border-border text-accent-2">
-                            {tool.binary_name}
-                          </code>
-                          <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-surface-alt text-muted">
-                            {tool.category}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[12.5px] text-muted leading-relaxed">
-                          {tool.description}
-                        </p>
+                  {/* Name + icon tile + description */}
+                  <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => onPreviewTool(tool)}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors group-hover:border-accent/55"
+                      style={{
+                        backgroundColor:
+                          "color-mix(in srgb, var(--v-accent) 14%, var(--v-surface-alt))",
+                        borderColor:
+                          "color-mix(in srgb, var(--v-accent) 26%, var(--v-border))",
+                        color: "var(--v-accent)",
+                      }}
+                      title={`Ver demonstração de ${tool.display_name}`}
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[13.5px] font-semibold text-text truncate">
+                          {tool.display_name}
+                        </span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-canvas border border-border/70 text-muted shrink-0">
+                          {tool.category}
+                        </span>
                       </div>
-
-                      {isInstalled ? (
-                        hasUpdate ? (
-                          <span className="v-tint-warning border rounded-full px-2 py-0.5 text-[10.5px] font-medium shrink-0">
-                            Atualização
-                          </span>
-                        ) : (
-                          <span className="v-tint-success border rounded-full px-2 py-0.5 text-[10.5px] font-medium shrink-0 flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3" />
-                            Instalada
-                          </span>
-                        )
-                      ) : (
-                        <span className="rounded-full px-2 py-0.5 text-[10.5px] font-medium bg-canvas border border-border text-muted shrink-0">
-                          Ausente
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Meta row */}
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] font-mono text-muted">
-                      <span>
-                        origem:{" "}
-                        <strong className="text-text font-normal">
-                          {st?.source ?? (activeProviderId === "scoop" ? tool.scoop_bucket : activeProviderId)}
-                        </strong>
-                      </span>
-                      <span>
-                        instalada:{" "}
-                        <strong className="text-text font-normal">
-                          {st?.installed_version ?? "—"}
-                        </strong>
-                      </span>
-                      {st?.available_version && (
-                        <span>
-                          disponível:{" "}
-                          <strong
-                            className={`font-normal ${
-                              hasUpdate ? "text-warning" : "text-text"
-                            }`}
-                          >
-                            {st.available_version}
-                          </strong>
-                        </span>
-                      )}
+                      <p className="text-[11.5px] text-muted truncate mt-0.5">
+                        {tool.description}
+                      </p>
                     </div>
                   </div>
 
+                  {/* Binary */}
+                  <div className="hidden md:block">
+                    <code className="font-mono text-[11.5px] text-accent-2">
+                      {tool.binary_name}
+                    </code>
+                  </div>
+
+                  {/* Status pill */}
+                  <div>
+                    {isInstalled ? (
+                      hasUpdate ? (
+                        <span className="v-tint-warning border rounded-full px-2 py-0.5 text-[11px] font-medium inline-flex items-center gap-1">
+                          <ArrowUpCircle className="w-3 h-3" />
+                          Update
+                        </span>
+                      ) : (
+                        <span className="v-tint-success border rounded-full px-2 py-0.5 text-[11px] font-medium inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Instalada
+                        </span>
+                      )
+                    ) : (
+                      <span className="rounded-full px-2 py-0.5 text-[11px] font-medium bg-canvas border border-border/80 text-muted inline-flex items-center">
+                        Ausente
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Version */}
+                  <div className="v-tabular font-mono text-[11.5px] text-muted">
+                    <span className={isInstalled ? "text-text" : ""}>
+                      {st?.installed_version ?? "—"}
+                    </span>
+                    {hasUpdate && st?.available_version && (
+                      <span className="text-warning ml-1">
+                        → {st.available_version}
+                      </span>
+                    )}
+                  </div>
+
                   {/* Actions */}
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-border">
+                  <div className="flex items-center md:justify-end gap-1">
+                    {hasDemo && (
+                      <button
+                        type="button"
+                        onClick={() => onPreviewTool(tool)}
+                        className="v-btn-secondary h-7 inline-flex items-center gap-1 px-2 text-[11.5px]"
+                        title={`Ver demonstração de ${tool.display_name}`}
+                      >
+                        <Play className="w-3 h-3 text-accent" />
+                        <span>Demo</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
@@ -440,110 +459,285 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
                           void openUrl(tool.homepage);
                         }
                       }}
-                      className="inline-flex items-center gap-1 text-[11.5px] text-muted hover:text-accent-2 transition-colors truncate"
-                      title={`Abrir ${tool.homepage} no navegador`}
+                      className="v-icon-btn h-7 w-7"
+                      title={`Abrir ${tool.homepage}`}
+                      aria-label={`Documentação de ${tool.display_name}`}
                     >
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{tool.github_repo}</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
                     </button>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {!isInstalled ? (
-                        <button
-                          type="button"
-                          onClick={() => onInstallTool(tool.id)}
-                          disabled={isBusy || !providerAvailable || !activeProvider?.capabilities.can_install}
-                          className="v-btn-primary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
-                        >
-                          {busyToolId === tool.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Download className="w-3.5 h-3.5" />
-                          )}
-                          <span>Instalar</span>
-                        </button>
-                      ) : (
-                        <>
-                          {hasUpdate && (
-                            <button
-                              type="button"
-                              onClick={() => onUpdateTool(tool.id)}
-                              disabled={
-                                isBusy ||
-                                !providerAvailable ||
-                                !activeProvider?.capabilities.can_update
-                              }
-                              className="v-btn-primary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
-                            >
-                              {busyToolId === tool.id ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <ArrowUpCircle className="w-3.5 h-3.5" />
-                              )}
-                              <span>Atualizar</span>
-                            </button>
-                          )}
+                    {!isInstalled ? (
+                      <button
+                        type="button"
+                        onClick={() => onInstallTool(tool.id)}
+                        disabled={
+                          isBusy ||
+                          !providerAvailable ||
+                          !activeProvider?.capabilities.can_install
+                        }
+                        className="v-btn-primary h-7 inline-flex items-center gap-1 px-2.5 text-[11.5px]"
+                      >
+                        {busyToolId === tool.id ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Download className="w-3 h-3" />
+                        )}
+                        <span>Instalar</span>
+                      </button>
+                    ) : (
+                      <>
+                        {hasUpdate && (
                           <button
                             type="button"
-                            onClick={() => setConfirmUninstall(tool)}
+                            onClick={() => onUpdateTool(tool.id)}
                             disabled={
                               isBusy ||
                               !providerAvailable ||
-                              !activeProvider?.capabilities.can_uninstall
+                              !activeProvider?.capabilities.can_update
                             }
-                            className="v-btn-danger flex items-center gap-1.5 px-2.5 py-1.5 text-[12px]"
-                            title={`Remover ${tool.display_name}`}
+                            className="v-btn-primary h-7 inline-flex items-center gap-1 px-2 text-[11.5px]"
+                            title={`Atualizar ${tool.display_name}`}
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Remover</span>
+                            {busyToolId === tool.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <ArrowUpCircle className="w-3 h-3" />
+                            )}
                           </button>
-                        </>
-                      )}
-                    </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setConfirmUninstall(tool)}
+                          disabled={
+                            isBusy ||
+                            !providerAvailable ||
+                            !activeProvider?.capabilities.can_uninstall
+                          }
+                          className="v-icon-btn h-7 w-7 hover:text-danger"
+                          title={`Remover ${tool.display_name}`}
+                          aria-label={`Remover ${tool.display_name}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
                   </div>
-                </article>
+                </div>
               );
             })}
           </div>
-        )}
-      </section>
+        </section>
+      ) : (
+        /* Grid card view */
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          {filteredTools.map((tool) => {
+            const st = statusMap.get(tool.id);
+            const isInstalled = st?.installed ?? false;
+            const hasUpdate = st?.update_available ?? false;
+            const isBusy = busyToolId === tool.id || updatingAll;
 
-      {/* External read-only tools */}
-      <section className="space-y-3 pt-2">
-        <div className="flex items-center gap-2">
-          <Lock className="w-4 h-4 text-muted" />
-          <h3 className="text-[14px] font-semibold text-text">
-            Ferramentas externas — Somente leitura ({externalTools.length})
-          </h3>
-        </div>
-        <p className="text-[12.5px] text-muted">
-          Instaladas fora do Scoop. O Vellum ignora estes itens nas operações de pacote para evitar conflitos.
-        </p>
+            return (
+              <article
+                key={tool.id}
+                className="v-card v-card-hover p-4 flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="text-[14.5px] font-semibold text-text leading-tight">
+                          {tool.display_name}
+                        </h4>
+                        <code className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-canvas border border-border/80 text-accent-2">
+                          {tool.binary_name}
+                        </code>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface-alt/80 text-muted">
+                          {tool.category}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-[12px] text-muted leading-relaxed">
+                        {tool.description}
+                      </p>
+                    </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {externalTools.map((ext) => (
-            <div
-              key={ext.id}
-              className="rounded-xl border border-border bg-surface p-3.5 opacity-90"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <h4 className="text-[13.5px] font-semibold text-text">
-                  {ext.display_name}
-                </h4>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-canvas border border-border text-muted shrink-0">
-                  Somente leitura
-                </span>
-              </div>
-              <p className="mt-1 text-[12px] text-muted">{ext.description}</p>
-              <div className="mt-2 pt-2 border-t border-border space-y-1 text-[11px]">
-                <div className="text-muted">
-                  Origem: <span className="text-text">{ext.managed_by}</span>
+                    {isInstalled ? (
+                      hasUpdate ? (
+                        <span className="v-tint-warning border rounded-full px-2 py-0.5 text-[10.5px] font-medium shrink-0">
+                          Atualização
+                        </span>
+                      ) : (
+                        <span className="v-tint-success border rounded-full px-2 py-0.5 text-[10.5px] font-medium shrink-0 flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Instalada
+                        </span>
+                      )
+                    ) : (
+                      <span className="rounded-full px-2 py-0.5 text-[10.5px] font-medium bg-canvas border border-border text-muted shrink-0">
+                        Ausente
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] font-mono text-muted v-tabular">
+                    <span>
+                      origem:{" "}
+                      <strong className="text-text font-normal">
+                        {st?.source ??
+                          (activeProviderId === "scoop"
+                            ? tool.scoop_bucket
+                            : tool.github_repo)}
+                      </strong>
+                    </span>
+                    <span>
+                      versão:{" "}
+                      <strong className="text-text font-normal">
+                        {st?.installed_version ?? "—"}
+                      </strong>
+                    </span>
+                    {st?.available_version && hasUpdate && (
+                      <span className="text-warning">
+                        nova: {st.available_version}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <p className="text-muted leading-relaxed">{ext.reason}</p>
+
+                <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-border/65">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onPreviewTool(tool)}
+                      className="v-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-[11.5px]"
+                    >
+                      <Play className="w-3 h-3 text-accent" />
+                      <span>Ver demo</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (/^https?:\/\//i.test(tool.homepage)) {
+                          void openUrl(tool.homepage);
+                        }
+                      }}
+                      className="v-icon-btn h-7 w-7"
+                      title={`Abrir ${tool.homepage}`}
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!isInstalled ? (
+                      <button
+                        type="button"
+                        onClick={() => onInstallTool(tool.id)}
+                        disabled={
+                          isBusy ||
+                          !providerAvailable ||
+                          !activeProvider?.capabilities.can_install
+                        }
+                        className="v-btn-primary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                      >
+                        {busyToolId === tool.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        <span>Instalar</span>
+                      </button>
+                    ) : (
+                      <>
+                        {hasUpdate && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateTool(tool.id)}
+                            disabled={
+                              isBusy ||
+                              !providerAvailable ||
+                              !activeProvider?.capabilities.can_update
+                            }
+                            className="v-btn-primary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                          >
+                            {busyToolId === tool.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <ArrowUpCircle className="w-3.5 h-3.5" />
+                            )}
+                            <span>Atualizar</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setConfirmUninstall(tool)}
+                          disabled={
+                            isBusy ||
+                            !providerAvailable ||
+                            !activeProvider?.capabilities.can_uninstall
+                          }
+                          className="v-btn-danger flex items-center gap-1.5 px-2.5 py-1.5 text-[12px]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remover</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
+
+      {/* Collapsible External Read-Only Tools */}
+      <section className="v-card overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowExternal((v) => !v)}
+          className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-surface-alt/35 transition-colors"
+        >
+          <div className="flex items-center gap-2.5">
+            <Lock className="w-4 h-4 text-muted" />
+            <span className="text-[13px] font-semibold text-text">
+              Ferramentas externas (somente leitura)
+            </span>
+            <span className="v-tabular text-[11px] font-mono px-1.5 py-0.5 rounded bg-canvas border border-border/70 text-muted">
+              {externalTools.length}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 text-[12px] text-muted">
+            <span className="hidden sm:inline">Ignoradas para evitar conflitos</span>
+            {showExternal ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+          </div>
+        </button>
+
+        {showExternal && (
+          <div className="px-4 pb-4 pt-1 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 border-t border-border/60">
+            {externalTools.map((ext) => (
+              <div
+                key={ext.id}
+                className="rounded-xl border border-border/70 bg-canvas/70 p-3 space-y-1"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <h4 className="text-[13px] font-semibold text-text">
+                    {ext.display_name}
+                  </h4>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-border/70 text-muted shrink-0">
+                    {ext.managed_by}
+                  </span>
+                </div>
+                <p className="text-[11.5px] text-muted leading-relaxed">
+                  {ext.description}
+                </p>
+                <p className="text-[11px] text-muted/85 pt-1">{ext.reason}</p>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Uninstall confirmation modal */}
