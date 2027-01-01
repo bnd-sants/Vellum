@@ -1023,6 +1023,7 @@ mod tests {
             scoop_bucket: "main".to_string(),
             github_repo: "sharkdp/bat".to_string(),
             managed_by_default: true,
+            ai_recommended: true,
             homepage: "https://github.com/sharkdp/bat".to_string(),
         };
 

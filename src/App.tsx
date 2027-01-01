@@ -33,7 +33,7 @@ import { ProfilePage } from "./pages/ProfilePage";
 import { ThemesPage } from "./pages/ThemesPage";
 import { ToolsPage } from "./pages/ToolsPage";
 
-const APP_VERSION = "0.6.0-beta.2";
+const APP_VERSION = "0.7.0-beta.3";
 const ONBOARDING_STORAGE_KEY = "vellum.onboarding.done.v1";
 
 export const App: React.FC = () => {
@@ -56,6 +56,7 @@ export const App: React.FC = () => {
   const [loadingStatuses, setLoadingStatuses] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updatingAll, setUpdatingAll] = useState(false);
+  const [installingAiKit, setInstallingAiKit] = useState(false);
   const [busyToolId, setBusyToolId] = useState<string | null>(null);
 
   const [isApplying, setIsApplying] = useState(false);
@@ -419,6 +420,55 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleInstallAiKit = async () => {
+    const installedSet = new Set(
+      statuses.filter((s) => s.installed).map((s) => s.id),
+    );
+    const missing = catalog.filter(
+      (t) => t.ai_recommended && !installedSet.has(t.id),
+    );
+    if (missing.length === 0) {
+      pushToast("success", "Kit IA já está completo!");
+      return;
+    }
+
+    setInstallingAiKit(true);
+    let ok = 0;
+    const failed: string[] = [];
+    try {
+      for (const tool of missing) {
+        setBusyToolId(tool.id);
+        try {
+          const res = await tauriApi.installTool(tool.id, selectedProviderId);
+          if (res.success) ok += 1;
+          else failed.push(tool.id);
+        } catch {
+          failed.push(tool.id);
+        }
+      }
+      await Promise.all([
+        loadStatuses(selectedProviderId, true),
+        syncManagedAfterToolChange(),
+      ]);
+      if (failed.length > 0) {
+        pushToast(
+          "warning",
+          `Kit IA: ${ok} instalada(s), ${failed.length} falha(s)`,
+          `Falharam: ${failed.join(", ")}`,
+        );
+      } else {
+        pushToast(
+          "success",
+          `Kit IA instalado (${ok} ferramenta(s))`,
+          "Agora você pode copiar o snippet AGENTS.md na aba Diagnóstico.",
+        );
+      }
+    } finally {
+      setBusyToolId(null);
+      setInstallingAiKit(false);
+    }
+  };
+
   const handleUninstallTool = async (toolId: string) => {
     setBusyToolId(toolId);
     try {
@@ -687,12 +737,14 @@ export const App: React.FC = () => {
             loadingStatuses={loadingStatuses}
             checkingUpdates={checkingUpdates}
             updatingAll={updatingAll}
+            installingAiKit={installingAiKit}
             busyToolId={busyToolId}
             onRefreshStatuses={() => void loadStatuses(selectedProviderId)}
             onCheckUpdates={() => void handleCheckUpdates()}
             onInstallTool={(id) => void handleInstallTool(id)}
             onUpdateTool={(id) => void handleUpdateTool(id)}
             onUpdateAll={() => void handleUpdateAll()}
+            onInstallAiKit={() => void handleInstallAiKit()}
             onUninstallTool={(id) => void handleUninstallTool(id)}
             onPreviewTool={(tool) => setPreviewTool(tool)}
           />

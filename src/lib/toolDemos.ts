@@ -1015,17 +1015,156 @@ export const TOOL_DEMOS: Record<string, ToolDemoSpec> = {
           ],
           selectedIdx: 0,
           previewTitle: "Vellum/",
-          previewLines: [
-            l(s(" src/", "accent2")),
-            l(s(" src-tauri/", "accent2")),
-            l(s(" package.json", "default")),
-            l(s(" ROADMAP.md", "success")),
-          ],
+            previewLines: [
+              l(s(" src/", "accent2")),
+              l(s(" src-tauri/", "accent2")),
+              l(s(" package.json", "default")),
+              l(s(" ROADMAP.md", "success")),
+            ],
+          },
         },
-      },
-    ],
-  },
-};
+      ],
+    },
+
+    yq: {
+      toolId: "yq",
+      tagline:
+        "Processador portátil de YAML, TOML e XML — lê e filtra arquivos de CI e configuração sem despejar texto gigante.",
+      replaces: "Leitura manual de YAML/TOML",
+      aliases: ["yq"],
+      copyCommand: "yq '.jobs.build-windows.runs-on' .github/workflows/release.yml",
+      steps: [
+        {
+          id: "type",
+          label: "Consultar YAML/TOML",
+          durationMs: 1700,
+          caption: "Extrai exatamente a chave desejada de um workflow YAML ou Cargo.toml.",
+          cursor: { x: 42, y: 40, click: true },
+          keys: ["y", "q", "Enter"],
+          screen: {
+            kind: "terminal",
+            activePrompt: {
+              cwd: "~/Vellum",
+              command: "yq '.package.version' src-tauri/Cargo.toml",
+              typing: true,
+            },
+          },
+        },
+        {
+          id: "out",
+          label: "Valor extraído",
+          durationMs: 2400,
+          caption: "Retorna só o campo pedido — ideal para scripts e agentes de IA economizarem tokens.",
+          cursor: { x: 46, y: 58 },
+          screen: {
+            kind: "terminal",
+            activePrompt: {
+              cwd: "~/Vellum",
+              command: "yq '.package.version' src-tauri/Cargo.toml",
+              lines: [
+                l(s("0.7.0-beta.3", "success")),
+                l(s("# Também lê JSON, XML e workflows .yml com a mesma sintaxe do jq", "muted")),
+              ],
+            },
+          },
+        },
+      ],
+    },
+
+    "ast-grep": {
+      toolId: "ast-grep",
+      tagline:
+        "Busca estrutural de código pela árvore sintática (AST) — encontra código real sem falsos positivos em comentários.",
+      replaces: "Regex frágil em refatorações",
+      aliases: ["sg --pattern"],
+      copyCommand: "sg --pattern 'pub async fn $NAME($$$) -> AppResult<$T>' src-tauri/src",
+      steps: [
+        {
+          id: "type",
+          label: "Busca por AST",
+          durationMs: 1900,
+          caption: "Procura todas as funções async que retornam AppResult usando padrão sintático.",
+          cursor: { x: 44, y: 40, click: true },
+          keys: ["s", "g", "Enter"],
+          screen: {
+            kind: "terminal",
+            activePrompt: {
+              cwd: "~/Vellum",
+              command: "sg -p 'pub async fn $NAME($$$)' src-tauri/src/commands",
+              typing: true,
+            },
+          },
+        },
+        {
+          id: "hits",
+          label: "Matches estruturais",
+          durationMs: 2700,
+          caption: "Ignora comentários e strings — captura somente declarações reais de função.",
+          cursor: { x: 56, y: 60 },
+          screen: {
+            kind: "terminal",
+            activePrompt: {
+              cwd: "~/Vellum",
+              command: "sg -p 'pub async fn $NAME($$$)' src-tauri/src/commands",
+              lines: [
+                l(s("src-tauri/src/commands/diagnostics.rs", "accent")),
+                l(s("38:", "success"), s("pub async fn ", "accent2"), s("measure_boot_time", "bold"), s("() -> AppResult<BootTimingReport>")),
+                l(s("67:", "success"), s("pub async fn ", "accent2"), s("get_diagnostics", "bold"), s("(state: State<'_, AppState>)")),
+                l(s("84:", "success"), s("pub async fn ", "accent2"), s("get_ai_agent_guide", "bold"), s("(state: State<'_, AppState>)")),
+              ],
+            },
+          },
+        },
+      ],
+    },
+
+    tokei: {
+      toolId: "tokei",
+      tagline:
+        "Radiografia instantânea do projeto por linguagem, arquivos e linhas de código respeitando .gitignore.",
+      replaces: "Contagem manual de código",
+      aliases: ["tokei"],
+      copyCommand: "tokei",
+      steps: [
+        {
+          id: "type",
+          label: "Rodar tokei",
+          durationMs: 1300,
+          caption: "Usuário roda `tokei` na raiz do repositório.",
+          cursor: { x: 34, y: 40, click: true },
+          keys: ["t", "o", "k", "e", "i", "Enter"],
+          screen: {
+            kind: "terminal",
+            activePrompt: { cwd: "~/Vellum", command: "tokei", typing: true },
+          },
+        },
+        {
+          id: "table",
+          label: "Resumo por linguagem",
+          durationMs: 2700,
+          caption: "Em milissegundos exibe o tamanho real do projeto por linguagem.",
+          cursor: { x: 54, y: 58 },
+          screen: {
+            kind: "terminal",
+            activePrompt: {
+              cwd: "~/Vellum",
+              command: "tokei",
+              lines: [
+                l(s("============================================================", "muted")),
+                l(s(" Language            Files     Lines      Code   Comments", "bold")),
+                l(s("============================================================", "muted")),
+                l(s(" Rust                   21      5420      4612        318", "accent")),
+                l(s(" TSX                    14      3890      3410        142", "accent2")),
+                l(s(" TypeScript              4      1380      1260         48", "success")),
+                l(s(" CSS                     1       395       340         18", "warning")),
+                l(s("============================================================", "muted")),
+              ],
+            },
+          },
+        },
+      ],
+    },
+  };
 
 export function getToolDemo(toolId: string): ToolDemoSpec | null {
   return TOOL_DEMOS[toolId] ?? null;

@@ -16,7 +16,8 @@ Este documento descreve o progresso concluído e a evolução planejada do **Vel
 | **`v0.4.0-alpha.1`** | ✅ Concluído | Correção dos 12 bugs/lints encontrados na auditoria real: rotação automática de backups (`10` por tipo + botão limpar), remoção de scheme órfão no Windows Terminal, export/import com temas customizados, validação `.ps1`, suporte JSONC no WT, `resolve_omp_color_hex` multi-hop, fallback seguro de tema ausente, `VellumError` + `formatError`, derivação de `fzf`/`PSReadLine`, **Boot Profiler** e **0 warnings no `clippy`**. |
 | **`v0.4.1-alpha.1`** | ✅ Concluído | Leitura **ao vivo** do PATH no Registro do Windows, expansão de `%VAR%`, scripts `dry-run` vs `aplicar`, filtro preciso em `ajuda`/`cheats` (`(?<!\w)...(?!\w)`), sincronia Perfil × Colinha e acoplamento de `Update-ProfileCache` ao cache. |
 | **`v0.5.0-beta.1`** | ✅ Concluído | **Primeiro Beta!** Implementação real do **`GitHubReleaseProvider`** (download paralelo via HTTP `Range`, validação **SHA-256** nativa/sidecar, extração ZIP com proteção Zip Slip, armazenamento isolado em `~/.config/vellum/managed/bin`, zero dependência do Scoop), check no Diagnóstico e abertura das **Milestones + labels** no GitHub. |
-| **`v0.6.0-beta.2`** | 🚧 Em desenvolvimento | **Redesign Visual & Onboarding (referência Prism):** sidebar flutuante retrátil, topbar de comandos, paleta **`Ctrl+K`**, barra de status inferior, visualização **Tabela / Cards** em Ferramentas, **Portal de Boas-Vindas** em 4 etapas e **demonstrações animadas ao vivo** para todas as 12 CLIs. |
+| **`v0.6.0-beta.2`** | ✅ Concluído | **Redesign Visual & Onboarding (referência Prism):** sidebar flutuante retrátil, topbar de comandos, paleta **`Ctrl+K`**, barra de status inferior, visualização **Tabela / Cards** em Ferramentas, **Portal de Boas-Vindas** em 4 etapas e **screencasts interativos** para todas as 12 CLIs. |
+| **`v0.7.0-beta.3`** | 🚧 Em desenvolvimento | **Vellum AI-Ready (Níveis 1 e 2):** expansão com **Kit IA** (`yq`, `ast-grep`, `tokei` + demos interativas + instalação 1-clique), diagnóstico `pwsh -NoProfile` + gerador **`AGENTS.md`/`CLAUDE.md`** e **modo CLI estruturado** (`vellum doctor --json`, `tools --json`, `map`, `outline`, `guide`). |
 
 ---
 
@@ -24,7 +25,7 @@ Este documento descreve o progresso concluído e a evolução planejada do **Vel
 
 | Versão | Fase | Foco principal | Entregas planejadas |
 | --- | --- | --- | --- |
-| **`v0.7.0-beta.3`** | **Beta** | **Base Técnica & Resiliência** | Checagem **sob demanda** de nova versão do Vellum via GitHub Releases (sem background), screenshots/GIFs reais no `README.md`, suporte a encodings legados (`Windows-1252`/`UTF-16`), *migrations* de schema (`v1 → v2`), extração de store dedicada no frontend (`useReducer`/Zustand) e upgrade das Actions do CI para Node 24. |
+| **`v0.8.0-beta.4`** | **Beta** | **Base Técnica & Servidor MCP** | Servidor MCP nativo (`vellum mcp` via `stdio`, zero background), checagem **sob demanda** de nova versão do Vellum via GitHub Releases, screenshots/GIFs reais no `README.md`, suporte a encodings legados (`Windows-1252`/`UTF-16`), *migrations* de schema (`v1 → v2`), store dedicada no frontend e upgrade das Actions do CI para Node 24. |
 | **`v0.9.0-rc.1`** | **RC** | **Congelamento & Validação** | *Feature freeze* (apenas correções), testes reais em PCs Windows 10/11 limpos, revisão final de CSP/capabilities/escaping PowerShell e testes de migração/rollback. |
 | **`v1.0.0`** | **Estável** | **Release Oficial** | Primeira versão sem sufixo de pré-release, schema estável com compatibilidade garantida, portátil + instalador NSIS + `SHA256SUMS.txt` e documentação consolidada. |
 

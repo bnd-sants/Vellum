@@ -128,4 +128,5 @@ export const tauriApi = {
   getDiagnostics: () => call<EnvironmentDiagnostics>("get_diagnostics"),
   getBackupsDir: () => call<string>("get_backups_dir"),
   measureBootTime: () => call<BootTimingReport>("measure_boot_time"),
+  getAiAgentGuide: () => call<string>("get_ai_agent_guide"),
 };

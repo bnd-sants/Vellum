@@ -126,6 +126,7 @@ export interface ToolSpec {
   scoop_bucket: string;
   github_repo: string;
   managed_by_default: boolean;
+  ai_recommended?: boolean;
   homepage: string;
 }
 
@@ -255,6 +256,9 @@ export interface EnvironmentDiagnostics {
   pwsh_version: string | null;
   installed_ps_modules: string[];
   backups_dir: string;
+  ai_ready_binaries: string[];
+  ai_missing_binaries: string[];
+  utf8_output_ready: boolean;
 }
 
 export type AppRoute =

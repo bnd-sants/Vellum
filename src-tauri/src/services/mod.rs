@@ -1,3 +1,4 @@
+pub mod cli;
 pub mod config_store;
 pub mod diagnostics;
 pub mod diff_util;

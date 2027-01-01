@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   ArrowUpCircle,
+  Bot,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -37,17 +38,19 @@ interface ToolsPageProps {
   loadingStatuses: boolean;
   checkingUpdates: boolean;
   updatingAll: boolean;
+  installingAiKit: boolean;
   busyToolId: string | null;
   onRefreshStatuses: () => void;
   onCheckUpdates: () => void;
   onInstallTool: (toolId: string) => void;
   onUpdateTool: (toolId: string) => void;
   onUpdateAll: () => void;
+  onInstallAiKit: () => void;
   onUninstallTool: (toolId: string) => void;
   onPreviewTool: (tool: ToolSpec) => void;
 }
 
-type StatusFilter = "all" | "installed" | "updates" | "missing";
+type StatusFilter = "all" | "ai" | "installed" | "updates" | "missing";
 type ViewMode = "list" | "grid";
 
 export const ToolsPage: React.FC<ToolsPageProps> = ({
@@ -60,11 +63,13 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
   loadingStatuses,
   checkingUpdates,
   updatingAll,
+  installingAiKit,
   busyToolId,
   onInstallTool,
   onUpdateTool,
   onUninstallTool,
   onUpdateAll,
+  onInstallAiKit,
   onPreviewTool,
 }) => {
   const [query, setQuery] = useState("");
@@ -89,8 +94,14 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
     let installed = 0;
     let updates = 0;
     let missing = 0;
+    let aiTotal = 0;
+    let aiMissing = 0;
     for (const tool of catalog) {
       const st = statusMap.get(tool.id);
+      if (tool.ai_recommended) {
+        aiTotal += 1;
+        if (!st?.installed) aiMissing += 1;
+      }
       if (st?.installed) {
         installed += 1;
         if (st.update_available) updates += 1;
@@ -98,7 +109,7 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
         missing += 1;
       }
     }
-    return { total: catalog.length, installed, updates, missing };
+    return { total: catalog.length, installed, updates, missing, aiTotal, aiMissing };
   }, [catalog, statusMap]);
 
   const filteredTools = useMemo(() => {
@@ -108,6 +119,7 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
       if (categoryFilter !== "Todas" && tool.category !== categoryFilter) {
         return false;
       }
+      if (statusFilter === "ai" && !tool.ai_recommended) return false;
       if (statusFilter === "installed" && !st?.installed) return false;
       if (statusFilter === "updates" && !st?.update_available) return false;
       if (statusFilter === "missing" && st?.installed) return false;
@@ -126,7 +138,11 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
   const activeProvider = providers.find((p) => p.id === activeProviderId);
   const providerAvailable = activeProvider?.available ?? false;
   const anyBusy =
-    loadingStatuses || checkingUpdates || updatingAll || busyToolId !== null;
+    loadingStatuses ||
+    checkingUpdates ||
+    updatingAll ||
+    installingAiKit ||
+    busyToolId !== null;
 
   return (
     <div className="space-y-5">
@@ -148,6 +164,7 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
             {(
               [
                 { id: "all", label: "Todas", count: counts.total },
+                { id: "ai", label: "Kit IA", count: counts.aiTotal },
                 { id: "installed", label: "Instaladas", count: counts.installed },
                 { id: "updates", label: "Atualizações", count: counts.updates },
                 { id: "missing", label: "Ausentes", count: counts.missing },
@@ -250,6 +267,27 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
               </button>
             );
           })}
+
+          {counts.aiMissing > 0 && providerAvailable && (
+            <button
+              type="button"
+              onClick={onInstallAiKit}
+              disabled={anyBusy || !activeProvider?.capabilities.can_install}
+              className="v-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] border-accent/45"
+              title="Instalar todas as ferramentas recomendadas do Kit IA que ainda estão ausentes"
+            >
+              {installingAiKit ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
+              ) : (
+                <Bot className="w-3.5 h-3.5 text-accent" />
+              )}
+              <span>
+                {installingAiKit
+                  ? "Instalando Kit IA…"
+                  : `Instalar Kit IA (+${counts.aiMissing})`}
+              </span>
+            </button>
+          )}
 
           {counts.updates > 0 && providerAvailable && (
             <button
@@ -384,13 +422,23 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
                       <Play className="w-3.5 h-3.5 fill-current" />
                     </button>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         <span className="text-[13.5px] font-semibold text-text truncate">
                           {tool.display_name}
                         </span>
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-canvas border border-border/70 text-muted shrink-0">
                           {tool.category}
                         </span>
+                        {tool.ai_recommended && (
+                          <span className="v-tint-accent border text-[9.5px] font-mono font-semibold px-1.5 py-[1px] rounded shrink-0">
+                            IA
+                          </span>
+                        )}
+                        {!tool.managed_by_default && (
+                          <span className="text-[9.5px] font-mono px-1.5 py-[1px] rounded bg-surface-alt/80 text-muted shrink-0">
+                            Extra
+                          </span>
+                        )}
                       </div>
                       <p className="text-[11.5px] text-muted truncate mt-0.5">
                         {tool.description}
@@ -554,6 +602,16 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface-alt/80 text-muted">
                           {tool.category}
                         </span>
+                        {tool.ai_recommended && (
+                          <span className="v-tint-accent border text-[9.5px] font-mono font-semibold px-1.5 py-[1px] rounded">
+                            IA
+                          </span>
+                        )}
+                        {!tool.managed_by_default && (
+                          <span className="text-[9.5px] font-mono px-1.5 py-[1px] rounded bg-canvas border border-border/70 text-muted">
+                            Extra
+                          </span>
+                        )}
                       </div>
                       <p className="mt-1.5 text-[12px] text-muted leading-relaxed">
                         {tool.description}
