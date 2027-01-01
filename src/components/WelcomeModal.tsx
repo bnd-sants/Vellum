@@ -15,7 +15,7 @@ import {
   Wrench,
   Zap,
 } from "lucide-react";
-import { AnimatedTerminal } from "./ToolDemoModal";
+import { ScreencastPlayer } from "./ToolDemoModal";
 import { getToolDemo } from "../lib/toolDemos";
 import type { AppRoute, ProviderInfo, ThemePreset } from "../lib/types";
 
@@ -109,10 +109,8 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
   const [step, setStep] = useState(0);
   const [selectedDemoId, setSelectedDemoId] =
     useState<(typeof FEATURED_DEMO_IDS)[number]>("eza");
-  const [playKey, setPlayKey] = useState(1);
 
   const demoSpec = useMemo(() => getToolDemo(selectedDemoId), [selectedDemoId]);
-  const demoScenario = demoSpec?.scenarios[0] ?? null;
 
   useEffect(() => {
     if (!open) return;
@@ -322,15 +320,15 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
             </div>
           )}
 
-          {step === 2 && demoScenario && demoSpec && (
-            <div className="space-y-3.5">
+          {step === 2 && demoSpec && (
+            <div className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div>
                   <h3 className="text-[17px] font-bold text-text">
                     Veja as CLIs em ação
                   </h3>
                   <p className="text-[12.5px] text-muted mt-0.5">
-                    Na aba <strong>Ferramentas</strong>, todas as 12 CLIs têm uma demo animada no tema ativo.
+                    Na aba <strong>Ferramentas</strong>, todas as 12 CLIs têm uma demo interativa com cursor, teclas e linha do tempo.
                   </p>
                 </div>
 
@@ -340,10 +338,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                       key={id}
                       type="button"
                       data-active={selectedDemoId === id}
-                      onClick={() => {
-                        setSelectedDemoId(id);
-                        setPlayKey((k) => k + 1);
-                      }}
+                      onClick={() => setSelectedDemoId(id)}
                       className="v-segmented-item font-mono"
                     >
                       {id}
@@ -352,21 +347,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                 </div>
               </div>
 
-              <AnimatedTerminal scenario={demoScenario} playKey={playKey} compact />
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted">
-                <span>{demoSpec.tagline}</span>
-                <div className="flex gap-1.5">
-                  {demoSpec.aliases.map((a) => (
-                    <code
-                      key={a}
-                      className="font-mono text-[11px] px-2 py-0.5 rounded bg-canvas border border-border text-accent-2"
-                    >
-                      {a}
-                    </code>
-                  ))}
-                </div>
-              </div>
+              <ScreencastPlayer demo={demoSpec} compact />
             </div>
           )}
 

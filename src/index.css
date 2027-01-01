@@ -363,3 +363,34 @@ body,
 .v-tabular {
   font-variant-numeric: tabular-nums;
 }
+
+/* Interactive screencast cursor click ripple & keycap pop */
+@keyframes v-click-ripple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.35);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.4);
+    opacity: 0;
+  }
+}
+
+.v-click-ripple {
+  animation: v-click-ripple 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes v-keycap-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.v-keycap-pop {
+  animation: v-keycap-pop 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
