@@ -242,19 +242,91 @@ pub fn apply_delta_theme(delta_theme: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Resolves Oh My Posh palette references (`p:os`, `p:closer`, etc.) with multi-hop and cycle protection.
 fn resolve_omp_color_hex<'a>(palette: &'a crate::model::theme::OmpPalette, val: &'a str) -> &'a str {
-    if !val.starts_with("p:") {
-        return val;
+    let mut current = val;
+    for _ in 0..6 {
+        if let Some(key) = current.strip_prefix("p:") {
+            let next = match key {
+                "os" => &palette.os,
+                "closer" => &palette.closer,
+                "pink" => &palette.pink,
+                "lavender" => &palette.lavender,
+                "blue" => &palette.blue,
+                "peach" => &palette.peach,
+                _ => return "#89B4FA",
+            };
+            if next == current {
+                return "#89B4FA";
+            }
+            current = next;
+        } else {
+            return current;
+        }
     }
-    match &val[2..] {
-        "os" => &palette.os,
-        "closer" => &palette.closer,
-        "pink" => &palette.pink,
-        "lavender" => &palette.lavender,
-        "blue" => &palette.blue,
-        "peach" => &palette.peach,
-        _ => &palette.blue,
+    "#89B4FA"
+}
+
+/// Strips JSONC comments (`//`, `/* ... */`) and trailing commas outside string literals so
+/// Windows Terminal `settings.json` files with user comments parse cleanly.
+fn strip_jsonc(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    let mut in_string = false;
+    let mut escape = false;
+
+    while i < bytes.len() {
+        let ch = bytes[i] as char;
+        if in_string {
+            out.push(ch);
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+
+        if ch == '"' {
+            in_string = true;
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == '/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if ch == '/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if ch == ',' {
+            let mut look = i + 1;
+            while look < bytes.len() && (bytes[look] as char).is_ascii_whitespace() {
+                look += 1;
+            }
+            if look < bytes.len() && matches!(bytes[look], b'}' | b']') {
+                i += 1;
+                continue;
+            }
+        }
+        out.push(ch);
+        i += 1;
     }
+
+    out
 }
 
 /// Builds a complete Windows Terminal colorScheme JSON object for `theme`.
@@ -370,7 +442,8 @@ pub(crate) fn apply_windows_terminal_theme_to_path(
 ) -> AppResult<bool> {
     let raw = fs::read_to_string(wt_path)?;
     let stripped = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
-    let mut root: Value = serde_json::from_str(stripped)?;
+    let clean_json = strip_jsonc(stripped);
+    let mut root: Value = serde_json::from_str(&clean_json)?;
     let original_snapshot = root.clone();
 
     let scheme = build_windows_terminal_scheme(theme);
@@ -441,6 +514,31 @@ pub fn apply_windows_terminal_theme(theme: &ThemePreset) -> AppResult<Option<Str
     let dir = config_store::backups_dir()?;
     apply_windows_terminal_theme_to_path(&wt_path, theme, Some(&dir))?;
     Ok(None)
+}
+
+/// Removes an orphaned scheme entry by name from Windows Terminal's `settings.json`.
+pub fn remove_windows_terminal_scheme(scheme_name: &str) -> AppResult<bool> {
+    let Some(wt_path) = find_windows_terminal_settings() else {
+        return Ok(false);
+    };
+    let raw = fs::read_to_string(&wt_path)?;
+    let stripped = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    let clean_json = strip_jsonc(stripped);
+    let mut root: Value = serde_json::from_str(&clean_json)?;
+    let Some(schemes) = root.get_mut("schemes").and_then(Value::as_array_mut) else {
+        return Ok(false);
+    };
+    let before = schemes.len();
+    schemes.retain(|s| s.get("name").and_then(Value::as_str) != Some(scheme_name));
+    if schemes.len() == before {
+        return Ok(false);
+    }
+    let dir = config_store::backups_dir()?;
+    backup_file_to_dir(&wt_path, &dir, "wt", "json")?;
+    let mut serialized = serde_json::to_string_pretty(&root)?;
+    serialized.push('\n');
+    atomic_write_utf8(&wt_path, &serialized)?;
+    Ok(true)
 }
 
 /// Applies external theme targets outside the PowerShell script (Oh My Posh JSON, git/delta,
@@ -670,5 +768,33 @@ mod tests {
         assert_eq!(fs::read_dir(&backups_dir).unwrap().count(), 1);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strip_jsonc_handles_comments_trailing_commas_and_strings() {
+        let raw = r#"{
+            // comment with "url": "https://example.com"
+            "url": "https://example.com//not-a-comment",
+            /* block comment */
+            "arr": [1, 2, ],
+        }"#;
+        let cleaned = strip_jsonc(raw);
+        let val: Value = serde_json::from_str(&cleaned).expect("parse cleaned jsonc");
+        assert_eq!(val["url"], "https://example.com//not-a-comment");
+        assert_eq!(val["arr"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn resolve_omp_color_hex_handles_chains_and_cycles() {
+        let palette = crate::model::theme::OmpPalette {
+            os: "p:blue".to_string(),
+            closer: "p:os".to_string(),
+            pink: "#F5C2E7".to_string(),
+            lavender: "p:lavender".to_string(), // cycle!
+            blue: "#89B4FA".to_string(),
+            peach: "#FAB387".to_string(),
+        };
+        assert_eq!(resolve_omp_color_hex(&palette, &palette.closer), "#89B4FA");
+        assert_eq!(resolve_omp_color_hex(&palette, &palette.lavender), "#89B4FA");
     }
 }

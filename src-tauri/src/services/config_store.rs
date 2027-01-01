@@ -178,7 +178,12 @@ pub fn load_config_from_path(path: &Path) -> AppResult<VellumConfig> {
 
     let raw = fs::read_to_string(path)?;
     let stripped = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
-    let cfg: VellumConfig = toml::from_str(stripped)?;
+    let mut cfg: VellumConfig = toml::from_str(stripped)?;
+    // Graceful recovery: if the previously active custom theme was deleted outside the app,
+    // fall back to the built-in default instead of blocking startup.
+    if let Err(AppError::ThemeNotFound(_)) = validate_config(&cfg) {
+        cfg.theme.active_theme_id = crate::model::config::DEFAULT_THEME_ID.to_string();
+    }
     validate_config(&cfg)?;
     Ok(cfg)
 }
@@ -319,8 +324,10 @@ mod tests {
 
     #[test]
     fn import_rejects_unsupported_schema_version() {
-        let mut cfg = VellumConfig::default();
-        cfg.schema_version = CURRENT_SCHEMA_VERSION + 1;
+        let cfg = VellumConfig {
+            schema_version: CURRENT_SCHEMA_VERSION + 1,
+            ..Default::default()
+        };
         let json = serde_json::to_string(&cfg).unwrap();
 
         let err = import_config_from_str(&json, Some("json")).unwrap_err();

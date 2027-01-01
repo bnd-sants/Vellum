@@ -7,12 +7,13 @@ import {
   CheckCircle2,
   Copy,
   FolderOpen,
+  Gauge,
   Loader2,
   RefreshCw,
   XCircle,
 } from "lucide-react";
-import { tauriApi } from "../lib/tauri";
-import type { EnvironmentDiagnostics } from "../lib/types";
+import { formatError, tauriApi } from "../lib/tauri";
+import type { BootTimingReport, EnvironmentDiagnostics } from "../lib/types";
 
 interface DiagnosticsPageProps {
   onToast: (
@@ -40,13 +41,16 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
   const [loading, setLoading] = useState(true);
   const [copiedCleanup, setCopiedCleanup] = useState(false);
 
+  const [bootReport, setBootReport] = useState<BootTimingReport | null>(null);
+  const [measuringBoot, setMeasuringBoot] = useState(false);
+
   const runScan = useCallback(async () => {
     setLoading(true);
     try {
       const result = await tauriApi.getDiagnostics();
       setData(result);
     } catch (err) {
-      onToast("error", "Falha ao executar diagnóstico", String(err));
+      onToast("error", "Falha ao executar diagnóstico", formatError(err));
     } finally {
       setLoading(false);
     }
@@ -61,7 +65,19 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
     try {
       await openPath(data.backups_dir);
     } catch (err) {
-      onToast("error", "Não foi possível abrir a pasta de backups", String(err));
+      onToast("error", "Não foi possível abrir a pasta de backups", formatError(err));
+    }
+  };
+
+  const handleMeasureBoot = async () => {
+    setMeasuringBoot(true);
+    try {
+      const result = await tauriApi.measureBootTime();
+      setBootReport(result);
+    } catch (err) {
+      onToast("error", "Falha ao medir tempo de abertura", formatError(err));
+    } finally {
+      setMeasuringBoot(false);
     }
   };
 
@@ -87,7 +103,7 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
             Diagnóstico do Ambiente
           </h2>
           <p className="mt-1 text-[13.5px] text-muted">
-            Inspeção somente leitura do PowerShell 7, módulos, Scoop shims e entradas órfãs no PATH.
+            Inspeção somente leitura do PowerShell 7, módulos, tempo de abertura, Scoop shims e entradas órfãs no PATH.
           </p>
         </div>
 
@@ -154,6 +170,65 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
                 </article>
               );
             })}
+          </section>
+
+          {/* PowerShell Boot Profiler */}
+          <section className="v-card p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-[14.5px] font-semibold text-text flex items-center gap-2">
+                  <Gauge className="w-4 h-4 text-accent-2" />
+                  <span>Tempo de abertura do PowerShell 7</span>
+                </h3>
+                <p className="text-[12px] text-muted mt-0.5">
+                  Compara o boot puro (`-NoProfile`) com o boot carregando seu perfil gerenciado pelo Vellum.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleMeasureBoot()}
+                disabled={measuringBoot}
+                className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+              >
+                {measuringBoot ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Gauge className="w-3.5 h-3.5 text-accent-2" />
+                )}
+                <span>{bootReport ? "Medir novamente" : "Medir agora"}</span>
+              </button>
+            </div>
+
+            {bootReport && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="rounded-xl bg-canvas border border-border p-3">
+                  <div className="text-[11px] text-muted">Sem perfil (-NoProfile)</div>
+                  <div className="font-mono text-[18px] font-bold text-text mt-0.5">
+                    {bootReport.no_profile_ms} ms
+                  </div>
+                </div>
+                <div className="rounded-xl bg-canvas border border-border p-3">
+                  <div className="text-[11px] text-muted">Com perfil Vellum</div>
+                  <div className="font-mono text-[18px] font-bold text-accent mt-0.5">
+                    {bootReport.with_profile_ms} ms
+                  </div>
+                </div>
+                <div className="rounded-xl bg-canvas border border-border p-3">
+                  <div className="text-[11px] text-muted">Impacto do perfil</div>
+                  <div
+                    className={`font-mono text-[18px] font-bold mt-0.5 ${
+                      bootReport.status === "fast"
+                        ? "text-success"
+                        : bootReport.status === "moderate"
+                          ? "text-warning"
+                          : "text-danger"
+                    }`}
+                  >
+                    +{bootReport.profile_overhead_ms} ms
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
 
           <section className="v-card p-4 space-y-3">

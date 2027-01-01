@@ -19,7 +19,7 @@ import {
 import { DiffViewer } from "../components/DiffViewer";
 import { Modal } from "../components/Modal";
 import { formatBytes, formatDateTime } from "../lib/themeUtils";
-import { tauriApi } from "../lib/tauri";
+import { formatError, tauriApi } from "../lib/tauri";
 import type { BackupInfo, FileDiff, ProfileInspection, VellumConfig } from "../lib/types";
 
 interface BackupPageProps {
@@ -71,7 +71,7 @@ export const BackupPage: React.FC<BackupPageProps> = ({
       const result = await tauriApi.diffBackup(bk.path);
       setBackupDiff(result);
     } catch (err) {
-      onToast("error", "Falha ao comparar backup", String(err));
+      onToast("error", "Falha ao comparar backup", formatError(err));
       setDiffTarget(null);
     } finally {
       setLoadingDiff(false);
@@ -88,7 +88,7 @@ export const BackupPage: React.FC<BackupPageProps> = ({
       onToast(
         "error",
         "Falha ao exportar configuração",
-        err instanceof Error ? err.message : String(err),
+        formatError(err),
       );
     } finally {
       setLoadingExport(false);
@@ -115,7 +115,7 @@ export const BackupPage: React.FC<BackupPageProps> = ({
       onToast(
         "error",
         "Erro ao salvar arquivo",
-        err instanceof Error ? err.message : String(err),
+        formatError(err),
       );
     }
   };
@@ -127,7 +127,7 @@ export const BackupPage: React.FC<BackupPageProps> = ({
         text = await tauriApi.exportConfig(exportFormat);
         setExportPreview(text);
       } catch (err) {
-        onToast("error", "Falha ao copiar", err instanceof Error ? err.message : String(err));
+        onToast("error", "Falha ao copiar", formatError(err));
         return;
       }
     }
@@ -160,7 +160,7 @@ export const BackupPage: React.FC<BackupPageProps> = ({
       onToast(
         "error",
         "Falha ao importar arquivo",
-        err instanceof Error ? err.message : String(err),
+        formatError(err),
       );
     } finally {
       setImporting(false);
@@ -180,7 +180,7 @@ export const BackupPage: React.FC<BackupPageProps> = ({
       onToast(
         "error",
         "Conteúdo inválido para importação",
-        err instanceof Error ? err.message : String(err),
+        formatError(err),
       );
     } finally {
       setImporting(false);
@@ -197,7 +197,7 @@ export const BackupPage: React.FC<BackupPageProps> = ({
       onToast(
         "error",
         "Falha ao gerar manifesto",
-        err instanceof Error ? err.message : String(err),
+        formatError(err),
       );
     } finally {
       setLoadingManifest(false);
@@ -232,7 +232,7 @@ export const BackupPage: React.FC<BackupPageProps> = ({
       onToast(
         "error",
         "Falha ao restaurar backup",
-        err instanceof Error ? err.message : String(err),
+        formatError(err),
       );
     } finally {
       setRestoring(false);
@@ -472,10 +472,31 @@ export const BackupPage: React.FC<BackupPageProps> = ({
               type="button"
               onClick={async () => {
                 try {
+                  const removed = await tauriApi.pruneBackups(10);
+                  onRefreshInspection();
+                  onToast(
+                    "success",
+                    removed > 0
+                      ? `${removed} backup(s) antigo(s) removido(s)`
+                      : "Nenhum backup excedente para limpar",
+                    "Mantidos os 10 mais recentes de cada tipo (perfil, OMP e Windows Terminal).",
+                  );
+                } catch (err) {
+                  onToast("error", "Falha ao limpar backups antigos", formatError(err));
+                }
+              }}
+              className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+            >
+              <span>Limpar antigos</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
                   const dir = await tauriApi.getBackupsDir();
                   await openPath(dir);
                 } catch (err) {
-                  onToast("error", "Não foi possível abrir a pasta de backups", String(err));
+                  onToast("error", "Não foi possível abrir a pasta de backups", formatError(err));
                 }
               }}
               className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"

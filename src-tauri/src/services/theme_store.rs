@@ -108,7 +108,7 @@ pub(crate) fn list_custom_themes_in_dir(dir: &Path) -> AppResult<Vec<ThemePreset
         }
         themes.push(preset);
     }
-    themes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    themes.sort_by_key(|a| a.name.to_lowercase());
     Ok(themes)
 }
 
