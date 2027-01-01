@@ -544,11 +544,16 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               description="Imprime a colinha configurada na tela Colinha."
             />
             <Toggle
-              checked={p.functions.update_profile_cache}
+              checked={p.enable_cached_init && p.functions.update_profile_cache}
+              disabled={!p.enable_cached_init}
               onChange={(v) => setFn("update_profile_cache", v)}
               label="Update-ProfileCache"
               codeHint="Update-ProfileCache"
-              description="Limpa os arquivos de cache de inicialização do perfil."
+              description={
+                p.enable_cached_init
+                  ? "Limpa os arquivos de cache de inicialização do perfil."
+                  : "Requer Cache de inicialização ativado acima."
+              }
             />
           </section>
         </div>

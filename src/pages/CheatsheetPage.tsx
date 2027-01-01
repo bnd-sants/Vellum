@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   BookOpen,
@@ -10,11 +11,55 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { CheatsheetItem } from "../lib/types";
+import type { CheatsheetItem, ProfileConfig } from "../lib/types";
 
 interface CheatsheetPageProps {
   items: CheatsheetItem[];
+  profile: ProfileConfig;
   onChange: (items: CheatsheetItem[]) => void;
+}
+
+function getInactiveProfileReason(
+  command: string,
+  p: ProfileConfig,
+): string | null {
+  const key = command.trim().toLowerCase();
+  switch (key) {
+    case "y":
+      return p.functions.y ? null : "Função y desligada";
+    case "mkcd <pasta>":
+      return p.functions.mkcd ? null : "Função mkcd desligada";
+    case "which <cmd>":
+      return p.functions.which ? null : "Função which desligada";
+    case "ports":
+      return p.functions.ports ? null : "Função ports desligada";
+    case "cat <arquivo>":
+      return p.aliases.cat_bat ? null : "Alias cat → bat desligado";
+    case "lg":
+      return p.aliases.lg_lazygit ? null : "Alias lg → lazygit desligado";
+    case "z / zi <termo>":
+      return p.enable_zoxide ? null : "zoxide desligado";
+    case "alt+c":
+    case "ctrl+t / ctrl+r":
+    case "ctrl+g, ctrl+b/f/h/s":
+      return p.enable_psfzf_lazy ? null : "PSFzf desligado";
+    case "alt+a / tab":
+    case "seta cima/baixo":
+      return p.enable_psreadline_options ? null : "PSReadLine desligado";
+    case "gh":
+      return p.enable_gh_completion ? null : "gh completion desligado";
+    case "ls / ll / la / lt":
+      return p.aliases.ls_eza || p.aliases.ll || p.aliases.la || p.aliases.lt
+        ? null
+        : "Aliases eza desligados";
+    case "reload / update-profilecache":
+      return p.functions.reload ||
+        (p.enable_cached_init && p.functions.update_profile_cache)
+        ? null
+        : "reload e cache desligados";
+    default:
+      return null;
+  }
 }
 
 const DEFAULT_CATEGORIES = [
@@ -28,6 +73,7 @@ const DEFAULT_CATEGORIES = [
 
 export const CheatsheetPage: React.FC<CheatsheetPageProps> = ({
   items,
+  profile,
   onChange,
 }) => {
   const [query, setQuery] = useState("");
@@ -67,6 +113,13 @@ export const CheatsheetPage: React.FC<CheatsheetPageProps> = ({
   }, [items]);
 
   const isFiltered = query.trim().length > 0 || categoryFilter !== "Todas";
+
+  const inactiveCount = useMemo(
+    () =>
+      items.filter((it) => getInactiveProfileReason(it.command, profile) !== null)
+        .length,
+    [items, profile],
+  );
 
   const visibleRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -167,6 +220,15 @@ export const CheatsheetPage: React.FC<CheatsheetPageProps> = ({
       </header>
 
       {/* Add form */}
+      {inactiveCount > 0 && (
+        <div className="v-tint-warning border rounded-xl px-4 py-2.5 text-[12.5px] flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>
+            <strong>{inactiveCount}</strong> item(ns) desta colinha dependem de opções desligadas na aba <strong>Perfil</strong> — eles ficam ocultos automaticamente do comando <code className="font-mono text-[11.5px]">ajuda</code> até serem religados.
+          </span>
+        </div>
+      )}
+
       {adding && (
         <form onSubmit={handleAdd} className="v-card p-4 space-y-3">
           <h3 className="text-[14px] font-semibold text-text">
@@ -374,10 +436,17 @@ export const CheatsheetPage: React.FC<CheatsheetPageProps> = ({
                     );
                   }
 
+                  const inactiveReason = getInactiveProfileReason(
+                    item.command,
+                    profile,
+                  );
+
                   return (
                     <tr
                       key={getRowKey(item)}
-                      className="hover:bg-surface-alt transition-colors"
+                      className={`hover:bg-surface-alt transition-colors ${
+                        inactiveReason ? "opacity-65" : ""
+                      }`}
                     >
                       <td className="px-4 py-2.5">
                         <span className="inline-block px-2 py-0.5 rounded-full text-[11px] bg-canvas border border-border text-muted">
@@ -385,9 +454,19 @@ export const CheatsheetPage: React.FC<CheatsheetPageProps> = ({
                         </span>
                       </td>
                       <td className="px-4 py-2.5">
-                        <code className="font-mono text-[12px] text-accent-2">
-                          {item.command}
-                        </code>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <code className="font-mono text-[12px] text-accent-2">
+                            {item.command}
+                          </code>
+                          {inactiveReason && (
+                            <span
+                              className="v-tint-warning border rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                              title={inactiveReason}
+                            >
+                              Inativo no Perfil
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-2.5 text-text">{item.description}</td>
                       <td className="px-4 py-2.5">

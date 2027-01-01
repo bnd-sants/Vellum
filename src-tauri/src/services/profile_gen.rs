@@ -158,12 +158,8 @@ function Invoke-CachedInit {
         );
     }
 
-    if p.functions.update_profile_cache {
-        let cache_expr = if p.enable_cached_init {
-            "$script:ProfileCacheDir".to_string()
-        } else {
-            ps_single_quote(&cfg.meta.cache_dir)
-        };
+    if p.enable_cached_init && p.functions.update_profile_cache {
+        let cache_expr = "$script:ProfileCacheDir".to_string();
         let _ = writeln!(
             out,
             "function Update-ProfileCache {{
@@ -505,13 +501,18 @@ Register-ArgumentCompleter -Native -CommandName winget -ScriptBlock {
             out.push_str("function reload { . $PROFILE }\n\n");
         }
         if p.functions.ajuda {
+            let active_items: Vec<_> = cfg
+                .cheatsheet
+                .iter()
+                .filter(|item| is_cheatsheet_item_active(&item.command, p))
+                .collect();
             out.push_str("function ajuda {\n");
             out.push_str("    param([string]$Filter)\n");
-            if cfg.cheatsheet.is_empty() {
+            if active_items.is_empty() {
                 out.push_str("    $items = @()\n");
             } else {
                 out.push_str("    $items = @(\n");
-                for item in &cfg.cheatsheet {
+                for item in active_items {
                     let _ = writeln!(
                         out,
                         "        [pscustomobject]@{{ Cat = {}; Comando = {}; Desc = {} }}",
@@ -539,6 +540,29 @@ Register-ArgumentCompleter -Native -CommandName winget -ScriptBlock {
     }
 
     out
+}
+
+/// Returns whether a built-in cheatsheet command corresponds to an active profile toggle.
+/// Unrecognized (user-authored) entries always return `true`.
+pub fn is_cheatsheet_item_active(command: &str, p: &crate::model::config::ProfileConfig) -> bool {
+    let key = command.trim().to_ascii_lowercase();
+    match key.as_str() {
+        "y" => p.functions.y,
+        "mkcd <pasta>" => p.functions.mkcd,
+        "which <cmd>" => p.functions.which,
+        "ports" => p.functions.ports,
+        "cat <arquivo>" => p.aliases.cat_bat,
+        "lg" => p.aliases.lg_lazygit,
+        "z / zi <termo>" => p.enable_zoxide,
+        "alt+c" | "ctrl+t / ctrl+r" | "ctrl+g, ctrl+b/f/h/s" => p.enable_psfzf_lazy,
+        "alt+a / tab" | "seta cima/baixo" => p.enable_psreadline_options,
+        "gh" => p.enable_gh_completion,
+        "ls / ll / la / lt" => p.aliases.ls_eza || p.aliases.ll || p.aliases.la || p.aliases.lt,
+        "reload / update-profilecache" => {
+            p.functions.reload || (p.enable_cached_init && p.functions.update_profile_cache)
+        }
+        _ => true,
+    }
 }
 
 /// Returns the generated PowerShell script without touching the filesystem.
@@ -955,6 +979,38 @@ mod tests {
         assert!(script.contains("Set-Alias -Name cheats -Value ajuda"));
         assert!(script.contains("Comando = 'echo ''oi'''"));
         assert!(script.contains("Desc = 'linha1linha2'"));
+    }
+
+    #[test]
+    fn ajuda_hides_items_for_disabled_profile_toggles() {
+        let mut cfg = VellumConfig::default();
+        cfg.profile.functions.y = false;
+        cfg.profile.functions.mkcd = false;
+        cfg.profile.aliases.lg_lazygit = false;
+        cfg.profile.enable_zoxide = false;
+        cfg.cheatsheet.push(CheatsheetItem {
+            category: "Custom".to_string(),
+            command: "my-custom-cmd".to_string(),
+            description: "Deve continuar aparecendo".to_string(),
+        });
+        let theme = find_theme("catppuccin-mocha").unwrap();
+        let script = generate_profile_script(&cfg, &theme);
+        assert!(!script.contains("Comando = 'y'"));
+        assert!(!script.contains("Comando = 'mkcd <pasta>'"));
+        assert!(!script.contains("Comando = 'lg'"));
+        assert!(!script.contains("Comando = 'z / zi <termo>'"));
+        assert!(script.contains("Comando = 'my-custom-cmd'"));
+        assert!(script.contains("(?<!\\w)$escaped(?!\\w)"));
+    }
+
+    #[test]
+    fn update_profile_cache_requires_enable_cached_init() {
+        let mut cfg = VellumConfig::default();
+        cfg.profile.enable_cached_init = false;
+        cfg.profile.functions.update_profile_cache = true;
+        let theme = find_theme("catppuccin-mocha").unwrap();
+        let script = generate_profile_script(&cfg, &theme);
+        assert!(!script.contains("function Update-ProfileCache"));
     }
 
     #[test]
