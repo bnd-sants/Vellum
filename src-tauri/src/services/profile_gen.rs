@@ -524,7 +524,9 @@ Register-ArgumentCompleter -Native -CommandName winget -ScriptBlock {
             }
             out.push_str(
                 r#"    if ($Filter) {
-        $items = $items | Where-Object { $_.Cat -match $Filter -or $_.Comando -match $Filter -or $_.Desc -match $Filter }
+        $escaped = [regex]::Escape($Filter)
+        $pattern = "(?<!\w)$escaped(?!\w)"
+        $items = $items | Where-Object { $_.Cat -match $pattern -or $_.Comando -match $pattern -or $_.Desc -match $pattern }
     }
     $items | Format-Table -AutoSize -Wrap
 }
