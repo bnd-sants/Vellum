@@ -6,7 +6,7 @@
 
 **Hub desktop moderno para instalar, atualizar e configurar seu ambiente PowerShell no Windows — sem editar arquivos na mão e sem poluir o Painel de Controle.**
 
-![Status](https://img.shields.io/badge/status-em%20desenvolvimento%20(alpha)-f9e2af?style=flat-square&labelColor=1e1e2e)
+![Status](https://img.shields.io/badge/status-beta%20(v0.5.0--beta.1)-89b4fa?style=flat-square&labelColor=1e1e2e)
 ![Platform](https://img.shields.io/badge/plataforma-Windows%2010%2F11-89b4fa?style=flat-square&labelColor=1e1e2e)
 ![Stack](https://img.shields.io/badge/stack-Rust%20%7C%20Tauri%202%20%7C%20React-cba6f7?style=flat-square&labelColor=1e1e2e)
 ![License](https://img.shields.io/badge/licen%C3%A7a-MIT-a6e3a1?style=flat-square&labelColor=1e1e2e)
@@ -23,7 +23,7 @@
 >
 > O Vellum já funciona localmente no Windows com testes automatizados (`41/41` unit tests Rust + build TypeScript/Vite), mas ainda está em fase inicial de amadurecimento:
 > - **Faça backup** das suas configurações antes de testar em máquinas de produção (o Vellum também cria backup automático do seu perfil antes de alterar).
-> - **O provider `GitHub Releases`** (download paralelo com verificação SHA-256 sem depender do Scoop) está **preparado na arquitetura**, mas ainda **não ativado** na v1.
+> - **O provider `GitHub Releases`** (download paralelo com verificação SHA-256 sem depender do Scoop) agora está **ativo na Beta (`v0.5.0-beta.1`)**, instalando em `~/.config/vellum/managed/bin`.
 > - **Bugs, regressões e mudanças de schema** podem ocorrer enquanto o projeto evolui. Use as [Issues](https://github.com/bnd-sants/Vellum/issues) para relatar problemas ou sugerir melhorias!
 
 ---

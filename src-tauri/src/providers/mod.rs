@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(infos.len(), 2);
         assert_eq!(infos[0].id, "scoop");
         assert_eq!(infos[1].id, "github");
-        assert!(!infos[1].available);
+        assert!(infos[1].available);
     }
 
     #[test]
