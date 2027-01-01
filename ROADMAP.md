@@ -15,7 +15,8 @@ Este documento descreve o progresso concluído e a evolução planejada do **Vel
 | **`v0.3.0-alpha.1`** | ✅ Concluído | Editor visual de temas customizados (`~/.config/vellum/themes/*.toml`), **diff visual** (perfil e backups), helper copiável de limpeza de entradas órfãs no PATH e **sincronização ao vivo com Windows Terminal** (`settings.json`). |
 | **`v0.4.0-alpha.1`** | ✅ Concluído | Correção dos 12 bugs/lints encontrados na auditoria real: rotação automática de backups (`10` por tipo + botão limpar), remoção de scheme órfão no Windows Terminal, export/import com temas customizados, validação `.ps1`, suporte JSONC no WT, `resolve_omp_color_hex` multi-hop, fallback seguro de tema ausente, `VellumError` + `formatError`, derivação de `fzf`/`PSReadLine`, **Boot Profiler** e **0 warnings no `clippy`**. |
 | **`v0.4.1-alpha.1`** | ✅ Concluído | Leitura **ao vivo** do PATH no Registro do Windows, expansão de `%VAR%`, scripts `dry-run` vs `aplicar`, filtro preciso em `ajuda`/`cheats` (`(?<!\w)...(?!\w)`), sincronia Perfil × Colinha e acoplamento de `Update-ProfileCache` ao cache. |
-| **`v0.5.0-beta.1`** | 🚧 Em PR | **Primeiro Beta!** Implementação real do **`GitHubReleaseProvider`** (download paralelo via HTTP `Range`, validação **SHA-256** nativa/sidecar, extração ZIP com proteção Zip Slip, armazenamento isolado em `~/.config/vellum/managed/bin`, zero dependência do Scoop), check no Diagnóstico e abertura das **Milestones + labels** no GitHub. |
+| **`v0.5.0-beta.1`** | ✅ Concluído | **Primeiro Beta!** Implementação real do **`GitHubReleaseProvider`** (download paralelo via HTTP `Range`, validação **SHA-256** nativa/sidecar, extração ZIP com proteção Zip Slip, armazenamento isolado em `~/.config/vellum/managed/bin`, zero dependência do Scoop), check no Diagnóstico e abertura das **Milestones + labels** no GitHub. |
+| **`v0.6.0-beta.2`** | 🚧 Em desenvolvimento | **Redesign Visual & Onboarding (referência Prism):** sidebar flutuante retrátil, topbar de comandos, paleta **`Ctrl+K`**, barra de status inferior, visualização **Tabela / Cards** em Ferramentas, **Portal de Boas-Vindas** em 4 etapas e **demonstrações animadas ao vivo** para todas as 12 CLIs. |
 
 ---
 
@@ -23,7 +24,7 @@ Este documento descreve o progresso concluído e a evolução planejada do **Vel
 
 | Versão | Fase | Foco principal | Entregas planejadas |
 | --- | --- | --- | --- |
-| **`v0.6.0-beta.2`** | **Beta** | **Onboarding & Experiência** | Assistente de primeiro uso (para PCs sem Scoop/módulos/WT), checagem **sob demanda** de nova versão do Vellum via GitHub Releases (sem background), screenshots/GIFs reais no `README.md`, suporte a encodings legados (Windows-1252/UTF-16), *migrations* de schema (`v1 → v2`), extração de store dedicada no frontend (`useReducer`/Zustand) e upgrade das Actions do CI para Node 24. |
+| **`v0.7.0-beta.3`** | **Beta** | **Base Técnica & Resiliência** | Checagem **sob demanda** de nova versão do Vellum via GitHub Releases (sem background), screenshots/GIFs reais no `README.md`, suporte a encodings legados (`Windows-1252`/`UTF-16`), *migrations* de schema (`v1 → v2`), extração de store dedicada no frontend (`useReducer`/Zustand) e upgrade das Actions do CI para Node 24. |
 | **`v0.9.0-rc.1`** | **RC** | **Congelamento & Validação** | *Feature freeze* (apenas correções), testes reais em PCs Windows 10/11 limpos, revisão final de CSP/capabilities/escaping PowerShell e testes de migração/rollback. |
 | **`v1.0.0`** | **Estável** | **Release Oficial** | Primeira versão sem sufixo de pré-release, schema estável com compatibilidade garantida, portátil + instalador NSIS + `SHA256SUMS.txt` e documentação consolidada. |
 
@@ -31,12 +32,12 @@ Este documento descreve o progresso concluído e a evolução planejada do **Vel
 
 ## Critérios de Promoção
 
-### Alpha → Beta (`v0.5.0-beta.1`)
-- [ ] Dois providers funcionais (`ScoopProvider` + `GitHubReleaseProvider` com validação SHA-256).
-- [ ] Zero perda de dados (backup com rotação + rollback + *migrations* de schema `v1 → v2`).
-- [ ] Sem bugs críticos abertos (crash, travamento, dessincronia de config ou falha de import/export).
-- [ ] Temas customizados e diff visual consolidados em fonte canônica única.
-- [ ] CI 100% verde (`cargo test` + `cargo clippy` + `npm run build`).
+### Alpha → Beta (`v0.5.0-beta.1`) — ✅ Atingido
+- [x] Dois providers funcionais (`ScoopProvider` + `GitHubReleaseProvider` com validação SHA-256).
+- [x] Zero perda de dados (backup com rotação + rollback seguro; *migrations* `v1 → v2` agendadas para `v0.7.0-beta.3`).
+- [x] Sem bugs críticos abertos (crash, travamento, dessincronia de config ou falha de import/export).
+- [x] Temas customizados e diff visual consolidados em fonte canônica única.
+- [x] CI 100% verde (`cargo test` + `cargo clippy` + `npm run build`).
 
 ### Beta → Estável (`v1.0.0`)
 - [ ] Validado fora da máquina principal (Windows 10/11 limpo, OneDrive/Documentos redirecionado, PowerShell 5.1/7).
