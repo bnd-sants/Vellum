@@ -2,12 +2,219 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
 use crate::error::{AppError, AppResult};
 use crate::model::config::{VellumConfig, CURRENT_SCHEMA_VERSION};
 use crate::model::theme::builtin_themes;
-use crate::services::fs_util::atomic_write_utf8;
+use crate::services::fs_util::{atomic_write_utf8, read_text_lossless_legacy};
 
 const CONFIG_FILENAME: &str = "vellum.toml";
+
+/// Diagnostic snapshot of `vellum.toml` schema version, migration state, and unknown TOML keys.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConfigHealthReport {
+    pub path: String,
+    pub schema_version: u32,
+    pub current_schema_version: u32,
+    pub migrated_from: Option<u32>,
+    pub unknown_keys: Vec<String>,
+    pub detected_encoding: String,
+}
+
+const KNOWN_ROOT_KEYS: &[&str] = &[
+    "schema_version",
+    "active_provider",
+    "meta",
+    "tools",
+    "profile",
+    "theme",
+    "cheatsheet",
+];
+const KNOWN_META_KEYS: &[&str] = &[
+    "profile_path",
+    "generated_script_path",
+    "cache_dir",
+    "omp_config_path",
+];
+const KNOWN_TOOLS_KEYS: &[&str] = &["managed", "ignored_external"];
+const KNOWN_PROFILE_KEYS: &[&str] = &[
+    "enable_oh_my_posh",
+    "enable_cached_init",
+    "enable_bat_theme",
+    "enable_fzf_theme",
+    "enable_fzf_previews",
+    "enable_terminal_icons_lazy",
+    "enable_completion_predictor",
+    "enable_psreadline_options",
+    "enable_psfzf_lazy",
+    "enable_winget_completer",
+    "enable_zoxide",
+    "enable_gh_completion",
+    "aliases",
+    "functions",
+];
+const KNOWN_ALIASES_KEYS: &[&str] = &[
+    "ls_eza",
+    "ll",
+    "la",
+    "lt",
+    "cat_bat",
+    "lg_lazygit",
+    "cheats_ajuda",
+];
+const KNOWN_FUNCTIONS_KEYS: &[&str] = &[
+    "y",
+    "mkcd",
+    "which",
+    "ports",
+    "reload",
+    "ajuda",
+    "update_profile_cache",
+];
+const KNOWN_THEME_KEYS: &[&str] = &[
+    "active_theme_id",
+    "sync_bat",
+    "sync_delta",
+    "sync_fzf",
+    "sync_omp",
+    "sync_psreadline",
+    "sync_windows_terminal",
+    "custom_themes",
+];
+
+fn collect_unknown_in_map(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+    allowed: &[&str],
+    out: &mut Vec<String>,
+) {
+    for key in obj.keys() {
+        if !allowed.contains(&key.as_str()) {
+            let full = if prefix.is_empty() {
+                key.clone()
+            } else {
+                format!("{prefix}.{key}")
+            };
+            out.push(full);
+        }
+    }
+}
+
+/// Detects unrecognized keys in a parsed TOML/JSON config value so typos in manual edits
+/// surface as non-fatal warnings instead of being silently ignored.
+pub fn detect_unknown_keys(val: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(root) = val.as_object() else {
+        return out;
+    };
+    collect_unknown_in_map(root, "", KNOWN_ROOT_KEYS, &mut out);
+    if let Some(meta) = root.get("meta").and_then(Value::as_object) {
+        collect_unknown_in_map(meta, "meta", KNOWN_META_KEYS, &mut out);
+    }
+    if let Some(tools) = root.get("tools").and_then(Value::as_object) {
+        collect_unknown_in_map(tools, "tools", KNOWN_TOOLS_KEYS, &mut out);
+    }
+    if let Some(profile) = root.get("profile").and_then(Value::as_object) {
+        collect_unknown_in_map(profile, "profile", KNOWN_PROFILE_KEYS, &mut out);
+        if let Some(aliases) = profile.get("aliases").and_then(Value::as_object) {
+            collect_unknown_in_map(aliases, "profile.aliases", KNOWN_ALIASES_KEYS, &mut out);
+        }
+        if let Some(functions) = profile.get("functions").and_then(Value::as_object) {
+            collect_unknown_in_map(
+                functions,
+                "profile.functions",
+                KNOWN_FUNCTIONS_KEYS,
+                &mut out,
+            );
+        }
+    }
+    if let Some(theme) = root.get("theme").and_then(Value::as_object) {
+        collect_unknown_in_map(theme, "theme", KNOWN_THEME_KEYS, &mut out);
+    }
+    out.sort();
+    out
+}
+
+/// Applies forward schema migrations (`v1 -> v2`) in-place on a parsed config `Value`.
+/// Returns `Ok(Some(original_version))` when a migration occurred, or `Ok(None)` when already current.
+pub fn migrate_config_value(val: &mut Value) -> AppResult<Option<u32>> {
+    let obj = val.as_object_mut().ok_or_else(|| {
+        AppError::InvalidFormat("A raiz da configuração deve ser uma tabela/objeto.".to_string())
+    })?;
+
+    let found_version = match obj.get("schema_version") {
+        Some(v) => v.as_u64().ok_or_else(|| {
+            AppError::Validation("O campo 'schema_version' deve ser um inteiro positivo.".to_string())
+        })? as u32,
+        None => 1,
+    };
+
+    if found_version == 0 || found_version > CURRENT_SCHEMA_VERSION {
+        return Err(AppError::UnsupportedSchema {
+            found: found_version,
+            supported: CURRENT_SCHEMA_VERSION,
+        });
+    }
+
+    if found_version == CURRENT_SCHEMA_VERSION {
+        return Ok(None);
+    }
+
+    let original = found_version;
+    let mut ver = found_version;
+
+    // Migration v1 -> v2:
+    // - Promote schema_version to 2
+    // - Ensure `theme.sync_windows_terminal` exists (default true)
+    // - Align `profile.functions.update_profile_cache` with `profile.enable_cached_init` when missing
+    if ver == 1 {
+        if let Some(theme) = obj.get_mut("theme").and_then(Value::as_object_mut) {
+            theme
+                .entry("sync_windows_terminal".to_string())
+                .or_insert(Value::Bool(true));
+        }
+        if let Some(profile) = obj.get_mut("profile").and_then(Value::as_object_mut) {
+            let cached_init = profile
+                .get("enable_cached_init")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let funcs = profile
+                .entry("functions".to_string())
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            if let Some(funcs_obj) = funcs.as_object_mut() {
+                funcs_obj
+                    .entry("update_profile_cache".to_string())
+                    .or_insert(Value::Bool(cached_init));
+            }
+        }
+        obj.insert("schema_version".to_string(), Value::from(2u32));
+        ver = 2;
+    }
+
+    debug_assert_eq!(ver, CURRENT_SCHEMA_VERSION);
+    Ok(Some(original))
+}
+
+fn parse_and_migrate_toml(raw: &str) -> AppResult<(VellumConfig, Option<u32>, Vec<String>)> {
+    let stripped = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let toml_val: toml::Value = toml::from_str(stripped)?;
+    let mut json_val = serde_json::to_value(toml_val)?;
+    let unknown_keys = detect_unknown_keys(&json_val);
+    let migrated_from = migrate_config_value(&mut json_val)?;
+    let cfg: VellumConfig = serde_json::from_value(json_val)?;
+    Ok((cfg, migrated_from, unknown_keys))
+}
+
+fn parse_and_migrate_json(raw: &str) -> AppResult<(VellumConfig, Option<u32>, Vec<String>)> {
+    let stripped = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let mut json_val: Value = serde_json::from_str(stripped)?;
+    let unknown_keys = detect_unknown_keys(&json_val);
+    let migrated_from = migrate_config_value(&mut json_val)?;
+    let cfg: VellumConfig = serde_json::from_value(json_val)?;
+    Ok((cfg, migrated_from, unknown_keys))
+}
 
 /// Base Vellum directory: `~/.config/vellum` (explicitly under home dir, even on Windows).
 pub fn vellum_dir() -> AppResult<PathBuf> {
@@ -168,7 +375,8 @@ pub fn save_config(cfg: &VellumConfig) -> AppResult<()> {
     save_config_to_path(&config_path()?, cfg)
 }
 
-/// Loads configuration from an explicit path, creating defaults if missing.
+/// Loads configuration from an explicit path, creating defaults if missing,
+/// and auto-migrating older supported schemas (`v1 -> v2`) cleanly on disk.
 pub fn load_config_from_path(path: &Path) -> AppResult<VellumConfig> {
     if !path.exists() {
         let default_cfg = VellumConfig::default();
@@ -176,16 +384,48 @@ pub fn load_config_from_path(path: &Path) -> AppResult<VellumConfig> {
         return Ok(default_cfg);
     }
 
-    let raw = fs::read_to_string(path)?;
-    let stripped = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
-    let mut cfg: VellumConfig = toml::from_str(stripped)?;
+    let (raw, _encoding) = read_text_lossless_legacy(path)?;
+    let (mut cfg, migrated_from, _unknown) = parse_and_migrate_toml(&raw)?;
     // Graceful recovery: if the previously active custom theme was deleted outside the app,
     // fall back to the built-in default instead of blocking startup.
     if let Err(AppError::ThemeNotFound(_)) = validate_config(&cfg) {
         cfg.theme.active_theme_id = crate::model::config::DEFAULT_THEME_ID.to_string();
     }
     validate_config(&cfg)?;
+    if migrated_from.is_some() {
+        let _ = save_config_to_path(path, &cfg);
+    }
     Ok(cfg)
+}
+
+/// Inspects `~/.config/vellum/vellum.toml` for schema version, legacy migrations, encoding,
+/// and unrecognized TOML keys without failing on typos.
+pub fn inspect_config_health() -> AppResult<ConfigHealthReport> {
+    ensure_dirs()?;
+    let path = config_path()?;
+    if !path.exists() {
+        let default_cfg = VellumConfig::default();
+        save_config_to_path(&path, &default_cfg)?;
+        return Ok(ConfigHealthReport {
+            path: path.to_string_lossy().into_owned(),
+            schema_version: CURRENT_SCHEMA_VERSION,
+            current_schema_version: CURRENT_SCHEMA_VERSION,
+            migrated_from: None,
+            unknown_keys: Vec::new(),
+            detected_encoding: "utf-8".to_string(),
+        });
+    }
+
+    let (raw, encoding) = read_text_lossless_legacy(&path)?;
+    let (cfg, migrated_from, unknown_keys) = parse_and_migrate_toml(&raw)?;
+    Ok(ConfigHealthReport {
+        path: path.to_string_lossy().into_owned(),
+        schema_version: cfg.schema_version,
+        current_schema_version: CURRENT_SCHEMA_VERSION,
+        migrated_from,
+        unknown_keys,
+        detected_encoding: encoding.to_string(),
+    })
 }
 
 /// Atomically writes `cfg` as pretty TOML to `path` via a sibling temp file + rename.
@@ -247,9 +487,9 @@ pub fn import_config_from_str(content: &str, format_hint: Option<&str>) -> AppRe
         }
     };
 
-    let cfg: VellumConfig = match format {
-        "json" => serde_json::from_str(trimmed)?,
-        "toml" => toml::from_str(trimmed)?,
+    let (cfg, _migrated_from, _unknown) = match format {
+        "json" => parse_and_migrate_json(trimmed)?,
+        "toml" => parse_and_migrate_toml(trimmed)?,
         _ => unreachable!(),
     };
 
@@ -407,5 +647,40 @@ mod tests {
             validate_config(&custom_collision),
             Err(AppError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn migrates_v1_toml_and_json_to_v2_and_detects_unknown_keys() {
+        let v1_toml = r#"
+schema_version = 1
+active_provider = "scoop"
+rogue_root_key = true
+
+[profile]
+enable_cached_init = false
+legacy_typo = "abc"
+
+[theme]
+active_theme_id = "catppuccin-mocha"
+extra_theme_flag = 42
+"#;
+        let (cfg, migrated_from, unknown) = parse_and_migrate_toml(v1_toml).expect("migrate v1");
+        assert_eq!(migrated_from, Some(1));
+        assert_eq!(cfg.schema_version, CURRENT_SCHEMA_VERSION);
+        assert!(cfg.theme.sync_windows_terminal);
+        assert!(!cfg.profile.functions.update_profile_cache);
+        assert_eq!(
+            unknown,
+            vec![
+                "profile.legacy_typo".to_string(),
+                "rogue_root_key".to_string(),
+                "theme.extra_theme_flag".to_string()
+            ]
+        );
+
+        let v1_json = r#"{"schema_version":1,"active_provider":"github"}"#;
+        let imported = import_config_from_str(v1_json, Some("json")).expect("import v1 json");
+        assert_eq!(imported.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(imported.active_provider, "github");
     }
 }

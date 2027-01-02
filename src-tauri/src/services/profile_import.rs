@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -7,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::model::config::{CheatsheetItem, ProfileAliases, ProfileConfig, ProfileFunctions};
+use crate::services::fs_util::read_text_lossless_legacy;
 use crate::services::profile_gen::MANAGED_MARKER;
 
 /// Non-destructive summary of settings detected in an existing PowerShell profile script.
@@ -195,11 +195,17 @@ pub fn import_from_existing_profile(profile_path: &Path) -> AppResult<ImportSumm
         )));
     }
 
-    let raw = fs::read_to_string(profile_path)?;
+    let (raw, encoding) = read_text_lossless_legacy(profile_path)?;
     let content = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
     let line_count = content.lines().count();
     let uses_managed_loader = content.contains(MANAGED_MARKER);
     let mut warnings = Vec::new();
+
+    if matches!(encoding, "utf-16-le" | "utf-16-be" | "windows-1252") {
+        warnings.push(format!(
+            "Codificação legada detectada ({encoding}) no perfil; o conteúdo foi convertido com segurança para leitura UTF-8."
+        ));
+    }
 
     if uses_managed_loader {
         warnings.push(
@@ -307,6 +313,7 @@ pub fn import_from_existing_profile(profile_path: &Path) -> AppResult<ImportSumm
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -454,5 +461,38 @@ Set-Alias -Name cheats -Value ajuda -Option AllScope
         let err = import_from_existing_profile(Path::new("C:\\__vellum_missing_profile__.ps1"))
             .unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
+    }
+
+    #[test]
+    fn imports_utf16_le_and_windows1252_legacy_profiles_safely() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("vellum-legacy-enc-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let utf16_path = dir.join("utf16_profile.ps1");
+        let script = "$env:BAT_THEME = 'Catppuccin Mocha'\nfunction mkcd { param($d) }\n";
+        let mut bytes = vec![0xFF, 0xFE];
+        for u in script.encode_utf16() {
+            bytes.extend_from_slice(&u.to_le_bytes());
+        }
+        fs::write(&utf16_path, &bytes).unwrap();
+        let summary = import_from_existing_profile(&utf16_path).unwrap();
+        assert_eq!(summary.detected_bat_theme.as_deref(), Some("Catppuccin Mocha"));
+        assert!(summary.detected_profile.functions.mkcd);
+        assert!(summary.warnings.iter().any(|w| w.contains("utf-16-le")));
+
+        let win_path = dir.join("win1252_profile.ps1");
+        let mut ansi: Vec<u8> = b"# Configura".to_vec();
+        ansi.extend_from_slice(&[0xE7, 0xE3, b'o', b'\n']);
+        ansi.extend_from_slice(b"Set-Alias -Name lg -Value lazygit\n");
+        fs::write(&win_path, &ansi).unwrap();
+        let summary2 = import_from_existing_profile(&win_path).unwrap();
+        assert!(summary2.detected_profile.aliases.lg_lazygit);
+        assert!(summary2.warnings.iter().any(|w| w.contains("windows-1252")));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

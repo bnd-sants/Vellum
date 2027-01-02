@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::theme::ThemePreset;
 
 /// Current configuration schema version written by this build of Vellum.
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 /// Default package provider ID.
 pub const DEFAULT_PROVIDER: &str = "scoop";

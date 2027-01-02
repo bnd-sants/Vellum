@@ -1,29 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
 import { Layout } from "./components/Layout";
-import {
-  ToastContainer,
-  type ToastKind,
-  type ToastMessage,
-} from "./components/Toast";
+import { ToastContainer, type ToastKind } from "./components/Toast";
 import { ToolDemoModal } from "./components/ToolDemoModal";
 import { WelcomeModal } from "./components/WelcomeModal";
 import { formatError, tauriApi } from "./lib/tauri";
 import { applyUiTokensToRoot, deepEqualJson } from "./lib/themeUtils";
 import type {
-  AppRoute,
   CheatsheetItem,
-  ExternalToolInfo,
   ImportSummary,
   ProfileConfig,
-  ProfileInspection,
-  ProviderInfo,
   ThemeConfig,
   ThemePreset,
-  ToolSpec,
-  ToolStatus,
   VellumConfig,
 } from "./lib/types";
 import { BackupPage } from "./pages/BackupPage";
@@ -32,71 +22,70 @@ import { DiagnosticsPage } from "./pages/DiagnosticsPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { ThemesPage } from "./pages/ThemesPage";
 import { ToolsPage } from "./pages/ToolsPage";
+import {
+  createInitialVellumState,
+  ONBOARDING_STORAGE_KEY,
+  vellumReducer,
+} from "./store/vellumStore";
 
-const APP_VERSION = "0.9.0-beta.5";
-const ONBOARDING_STORAGE_KEY = "vellum.onboarding.done.v1";
+const APP_VERSION = "0.9.5-beta.6";
 
 export const App: React.FC = () => {
-  const [route, setRoute] = useState<AppRoute>("tools");
+  const [state, dispatch] = useReducer(
+    vellumReducer,
+    undefined,
+    createInitialVellumState,
+  );
+  const {
+    route,
+    bootLoading,
+    bootError,
+    savedConfig,
+    draftConfig,
+    providers,
+    selectedProviderId,
+    catalog,
+    externalTools,
+    themes,
+    inspection,
+    statuses,
+    loadingStatuses,
+    checkingUpdates,
+    updatingAll,
+    installingAiKit,
+    busyToolId,
+    isApplying,
+    showLegacyModal,
+    applyingThemeId,
+    clearingCache,
+    showPalette,
+    previewTool,
+    showWelcome,
+    dontShowWelcomeAgain,
+    toasts,
+  } = state;
 
-  const [bootLoading, setBootLoading] = useState(true);
-  const [bootError, setBootError] = useState<string | null>(null);
-
-  const [savedConfig, setSavedConfig] = useState<VellumConfig | null>(null);
-  const [draftConfig, setDraftConfig] = useState<VellumConfig | null>(null);
-
-  const [providers, setProviders] = useState<ProviderInfo[]>([]);
-  const [selectedProviderId, setSelectedProviderId] = useState<string>("scoop");
-  const [catalog, setCatalog] = useState<ToolSpec[]>([]);
-  const [externalTools, setExternalTools] = useState<ExternalToolInfo[]>([]);
-  const [themes, setThemes] = useState<ThemePreset[]>([]);
-  const [inspection, setInspection] = useState<ProfileInspection | null>(null);
-
-  const [statuses, setStatuses] = useState<ToolStatus[]>([]);
-  const [loadingStatuses, setLoadingStatuses] = useState(false);
-  const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [updatingAll, setUpdatingAll] = useState(false);
-  const [installingAiKit, setInstallingAiKit] = useState(false);
-  const [busyToolId, setBusyToolId] = useState<string | null>(null);
-
-  const [isApplying, setIsApplying] = useState(false);
-  const [showLegacyModal, setShowLegacyModal] = useState(false);
-  const [applyingThemeId, setApplyingThemeId] = useState<string | null>(null);
-  const [clearingCache, setClearingCache] = useState(false);
-
-  const [showPalette, setShowPalette] = useState(false);
-  const [previewTool, setPreviewTool] = useState<ToolSpec | null>(null);
-  const [showWelcome, setShowWelcome] = useState(false);
-  const [dontShowWelcomeAgain, setDontShowWelcomeAgain] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(ONBOARDING_STORAGE_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
-
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastSeq = useRef(1);
 
   const pushToast = useCallback(
     (kind: ToastKind, title: string, description?: string) => {
       const id = toastSeq.current++;
-      setToasts((prev) => [...prev.slice(-4), { id, kind, title, description }]);
+      dispatch({ type: "PUSH_TOAST", toast: { id, kind, title, description } });
       window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
+        dispatch({ type: "DISMISS_TOAST", id });
       }, kind === "error" ? 6500 : 4200);
     },
     [],
   );
 
   const dismissToast = useCallback((id: number) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+    dispatch({ type: "DISMISS_TOAST", id });
   }, []);
 
   const refreshInspection = useCallback(async () => {
     try {
       const info = await tauriApi.inspectProfile();
-      setInspection(info);
+      dispatch({ type: "SET_INSPECTION", inspection: info });
     } catch (err) {
       pushToast(
         "warning",
@@ -108,10 +97,10 @@ export const App: React.FC = () => {
 
   const loadStatuses = useCallback(
     async (providerId: string, silent = false) => {
-      setLoadingStatuses(true);
+      dispatch({ type: "SET_LOADING_STATUSES", value: true });
       try {
         const list = await tauriApi.listToolStatuses(providerId);
-        setStatuses(list);
+        dispatch({ type: "SET_STATUSES", statuses: list });
       } catch (err) {
         if (!silent) {
           pushToast(
@@ -121,53 +110,60 @@ export const App: React.FC = () => {
           );
         }
       } finally {
-        setLoadingStatuses(false);
+        dispatch({ type: "SET_LOADING_STATUSES", value: false });
       }
     },
     [pushToast],
   );
 
   const bootstrap = useCallback(async () => {
-    setBootLoading(true);
-    setBootError(null);
+    dispatch({ type: "BOOT_START" });
     try {
-      const [cfg, provs, cat, ext, themeList, insp] = await Promise.all([
+      const [cfg, provs, cat, ext, themeList, insp, cfgHealth] = await Promise.all([
         tauriApi.getConfig(),
         tauriApi.listProviders(),
         tauriApi.getCatalog(),
         tauriApi.getExternalTools(),
         tauriApi.listThemes(),
         tauriApi.inspectProfile(),
+        tauriApi.getConfigHealth().catch(() => null),
       ]);
 
-      setSavedConfig(cfg);
-      setDraftConfig(cfg);
-      setProviders(provs);
-      setCatalog(cat);
-      setExternalTools(ext);
-      setThemes(themeList);
-      setInspection(insp);
-      setSelectedProviderId(cfg.active_provider || "scoop");
+      let openWelcome = false;
+      try {
+        openWelcome = window.localStorage.getItem(ONBOARDING_STORAGE_KEY) !== "1";
+      } catch {
+        openWelcome = false;
+      }
+
+      dispatch({
+        type: "BOOT_SUCCESS",
+        config: cfg,
+        providers: provs,
+        catalog: cat,
+        externalTools: ext,
+        themes: themeList,
+        inspection: insp,
+        showWelcome: openWelcome,
+      });
 
       const active =
         themeList.find((t) => t.id === cfg.theme.active_theme_id) ?? themeList[0];
       if (active) applyUiTokensToRoot(active);
 
-      try {
-        if (window.localStorage.getItem(ONBOARDING_STORAGE_KEY) !== "1") {
-          setShowWelcome(true);
-        }
-      } catch {
-        // ignore storage errors
+      if (cfgHealth && cfgHealth.unknown_keys.length > 0) {
+        pushToast(
+          "warning",
+          `Chaves TOML desconhecidas em vellum.toml (${cfgHealth.unknown_keys.length})`,
+          cfgHealth.unknown_keys.slice(0, 5).join(", "),
+        );
       }
 
       void loadStatuses(cfg.active_provider || "scoop", true);
     } catch (err) {
-      setBootError(formatError(err));
-    } finally {
-      setBootLoading(false);
+      dispatch({ type: "BOOT_ERROR", error: formatError(err) });
     }
-  }, [loadStatuses]);
+  }, [loadStatuses, pushToast]);
 
   useEffect(() => {
     void bootstrap();
@@ -213,11 +209,11 @@ export const App: React.FC = () => {
   const executeApply = useCallback(
     async (migrateReplace: boolean) => {
       if (!draftConfig) return;
-      setIsApplying(true);
-      setShowLegacyModal(false);
+      dispatch({ type: "SET_APPLYING", value: true });
+      dispatch({ type: "SET_SHOW_LEGACY_MODAL", value: false });
       try {
         const report = await tauriApi.applyAll(draftConfig, migrateReplace);
-        setSavedConfig(draftConfig);
+        dispatch({ type: "COMMIT_DRAFT_TO_SAVED" });
         const appliedPreset = themes.find(
           (t) => t.id === draftConfig.theme.active_theme_id,
         );
@@ -244,7 +240,7 @@ export const App: React.FC = () => {
       } catch (err) {
         pushToast("error", "Falha ao aplicar configurações", formatError(err));
       } finally {
-        setIsApplying(false);
+        dispatch({ type: "SET_APPLYING", value: false });
       }
     },
     [draftConfig, themes, refreshInspection, pushToast],
@@ -253,7 +249,7 @@ export const App: React.FC = () => {
   const handleRequestApply = useCallback(() => {
     if (!draftConfig || isApplying) return;
     if (inspection?.has_legacy_content && !inspection?.uses_managed_loader) {
-      setShowLegacyModal(true);
+      dispatch({ type: "SET_SHOW_LEGACY_MODAL", value: true });
       return;
     }
     void executeApply(false);
@@ -264,7 +260,7 @@ export const App: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setShowPalette((prev) => !prev);
+        dispatch({ type: "TOGGLE_PALETTE" });
         return;
       }
       if (
@@ -287,7 +283,7 @@ export const App: React.FC = () => {
 
   const handleDiscardChanges = () => {
     if (!savedConfig) return;
-    setDraftConfig(savedConfig);
+    dispatch({ type: "DISCARD_DRAFT" });
     pushToast("info", "Alterações descartadas");
   };
 
@@ -301,7 +297,7 @@ export const App: React.FC = () => {
   };
 
   const handleToggleDontShowWelcome = (value: boolean) => {
-    setDontShowWelcomeAgain(value);
+    dispatch({ type: "SET_DONT_SHOW_WELCOME", value });
     try {
       if (value) {
         window.localStorage.setItem(ONBOARDING_STORAGE_KEY, "1");
@@ -315,8 +311,7 @@ export const App: React.FC = () => {
 
   // Tool handlers
   const handleSelectProvider = (providerId: string) => {
-    setSelectedProviderId(providerId);
-    setStatuses([]);
+    dispatch({ type: "SELECT_PROVIDER", providerId });
     const prov = providers.find((p) => p.id === providerId);
     if (prov?.available) {
       void loadStatuses(providerId);
@@ -324,10 +319,10 @@ export const App: React.FC = () => {
   };
 
   const handleCheckUpdates = async () => {
-    setCheckingUpdates(true);
+    dispatch({ type: "SET_CHECKING_UPDATES", value: true });
     try {
       const updated = await tauriApi.checkToolUpdates(selectedProviderId);
-      setStatuses(updated);
+      dispatch({ type: "SET_STATUSES", statuses: updated });
       const count = updated.filter((s) => s.installed && s.update_available).length;
       if (count > 0) {
         pushToast("info", `${count} atualização(ões) disponível(is)`);
@@ -337,26 +332,25 @@ export const App: React.FC = () => {
     } catch (err) {
       pushToast("error", "Falha ao verificar atualizações", formatError(err));
     } finally {
-      setCheckingUpdates(false);
+      dispatch({ type: "SET_CHECKING_UPDATES", value: false });
     }
   };
 
   const syncManagedAfterToolChange = useCallback(async () => {
     try {
       const latest = await tauriApi.getConfig();
-      setSavedConfig((prev) =>
-        prev ? { ...prev, tools: latest.tools } : latest,
-      );
-      setDraftConfig((prev) =>
-        prev ? { ...prev, tools: latest.tools } : latest,
-      );
+      dispatch({
+        type: "SYNC_MANAGED_TOOLS",
+        tools: latest.tools,
+        fallbackConfig: latest,
+      });
     } catch {
       // ignore non-critical refresh failure
     }
   }, []);
 
   const handleInstallTool = async (toolId: string) => {
-    setBusyToolId(toolId);
+    dispatch({ type: "SET_BUSY_TOOL", toolId });
     try {
       const res = await tauriApi.installTool(toolId, selectedProviderId);
       pushToast(
@@ -371,12 +365,12 @@ export const App: React.FC = () => {
     } catch (err) {
       pushToast("error", `Erro ao instalar ${toolId}`, formatError(err));
     } finally {
-      setBusyToolId(null);
+      dispatch({ type: "SET_BUSY_TOOL", toolId: null });
     }
   };
 
   const handleUpdateTool = async (toolId: string) => {
-    setBusyToolId(toolId);
+    dispatch({ type: "SET_BUSY_TOOL", toolId });
     try {
       const res = await tauriApi.updateTool(toolId, selectedProviderId);
       pushToast(
@@ -388,12 +382,12 @@ export const App: React.FC = () => {
     } catch (err) {
       pushToast("error", `Erro ao atualizar ${toolId}`, formatError(err));
     } finally {
-      setBusyToolId(null);
+      dispatch({ type: "SET_BUSY_TOOL", toolId: null });
     }
   };
 
   const handleUpdateAll = async () => {
-    setUpdatingAll(true);
+    dispatch({ type: "SET_UPDATING_ALL", value: true });
     try {
       const results = await tauriApi.updateAllTools(selectedProviderId);
       const ok = results.filter((r) => r.success).length;
@@ -416,7 +410,7 @@ export const App: React.FC = () => {
     } catch (err) {
       pushToast("error", "Falha ao atualizar ferramentas", formatError(err));
     } finally {
-      setUpdatingAll(false);
+      dispatch({ type: "SET_UPDATING_ALL", value: false });
     }
   };
 
@@ -432,12 +426,12 @@ export const App: React.FC = () => {
       return;
     }
 
-    setInstallingAiKit(true);
+    dispatch({ type: "SET_INSTALLING_AI_KIT", value: true });
     let ok = 0;
     const failed: string[] = [];
     try {
       for (const tool of missing) {
-        setBusyToolId(tool.id);
+        dispatch({ type: "SET_BUSY_TOOL", toolId: tool.id });
         try {
           const res = await tauriApi.installTool(tool.id, selectedProviderId);
           if (res.success) ok += 1;
@@ -464,13 +458,13 @@ export const App: React.FC = () => {
         );
       }
     } finally {
-      setBusyToolId(null);
-      setInstallingAiKit(false);
+      dispatch({ type: "SET_BUSY_TOOL", toolId: null });
+      dispatch({ type: "SET_INSTALLING_AI_KIT", value: false });
     }
   };
 
   const handleUninstallTool = async (toolId: string) => {
-    setBusyToolId(toolId);
+    dispatch({ type: "SET_BUSY_TOOL", toolId });
     try {
       const res = await tauriApi.uninstallTool(toolId, selectedProviderId);
       pushToast(
@@ -485,15 +479,13 @@ export const App: React.FC = () => {
     } catch (err) {
       pushToast("error", `Erro ao remover ${toolId}`, formatError(err));
     } finally {
-      setBusyToolId(null);
+      dispatch({ type: "SET_BUSY_TOOL", toolId: null });
     }
   };
 
   // Profile handlers
   const handleUpdateProfile = (updater: (profile: ProfileConfig) => ProfileConfig) => {
-    setDraftConfig((prev) =>
-      prev ? { ...prev, profile: updater(prev.profile) } : prev,
-    );
+    dispatch({ type: "UPDATE_PROFILE", updater });
   };
 
   const hasUnexpandedPsVar = (path: string | null): boolean => {
@@ -504,9 +496,9 @@ export const App: React.FC = () => {
   };
 
   const handleApplyImportSummary = (summary: ImportSummary) => {
-    setDraftConfig((prev) => {
-      if (!prev) return prev;
-      return {
+    dispatch({
+      type: "SET_DRAFT_CONFIG",
+      updater: (prev) => ({
         ...prev,
         profile: summary.detected_profile,
         cheatsheet:
@@ -526,7 +518,7 @@ export const App: React.FC = () => {
               ? summary.detected_cache_dir
               : prev.meta.cache_dir,
         },
-      };
+      }),
     });
     pushToast(
       "success",
@@ -536,7 +528,7 @@ export const App: React.FC = () => {
   };
 
   const handleClearCache = async () => {
-    setClearingCache(true);
+    dispatch({ type: "SET_CLEARING_CACHE", value: true });
     try {
       const removed = await tauriApi.clearCache();
       pushToast(
@@ -547,36 +539,32 @@ export const App: React.FC = () => {
     } catch (err) {
       pushToast("error", "Falha ao limpar cache", formatError(err));
     } finally {
-      setClearingCache(false);
+      dispatch({ type: "SET_CLEARING_CACHE", value: false });
     }
   };
 
   // Theme handlers
   const handleUpdateThemeConfig = (updater: (theme: ThemeConfig) => ThemeConfig) => {
-    setDraftConfig((prev) =>
-      prev ? { ...prev, theme: updater(prev.theme) } : prev,
-    );
+    dispatch({ type: "UPDATE_THEME_CONFIG", updater });
   };
 
   const handlePreviewThemeDraft = (theme: ThemePreset) => {
     applyUiTokensToRoot(theme);
-    setDraftConfig((prev) =>
-      prev
-        ? { ...prev, theme: { ...prev.theme, active_theme_id: theme.id } }
-        : prev,
-    );
+    dispatch({
+      type: "UPDATE_THEME_CONFIG",
+      updater: (prev) => ({ ...prev, active_theme_id: theme.id }),
+    });
   };
 
   const handleApplyTheme = async (theme: ThemePreset) => {
     if (!draftConfig || !savedConfig) return;
 
     if (inspection?.has_legacy_content && !inspection?.uses_managed_loader) {
-      setDraftConfig((prev) =>
-        prev
-          ? { ...prev, theme: { ...prev.theme, active_theme_id: theme.id } }
-          : prev,
-      );
-      setShowLegacyModal(true);
+      dispatch({
+        type: "UPDATE_THEME_CONFIG",
+        updater: (prev) => ({ ...prev, active_theme_id: theme.id }),
+      });
+      dispatch({ type: "SET_SHOW_LEGACY_MODAL", value: true });
       return;
     }
 
@@ -589,22 +577,17 @@ export const App: React.FC = () => {
       theme: nextTheme,
     };
 
-    setApplyingThemeId(theme.id);
+    dispatch({ type: "SET_APPLYING_THEME", themeId: theme.id });
     try {
       const report = await tauriApi.applyAll(nextConfig, false);
       applyUiTokensToRoot(theme);
 
-      setSavedConfig((prev) =>
-        prev ? { ...prev, theme: nextTheme } : nextConfig,
-      );
-      setDraftConfig((prev) =>
-        prev
-          ? {
-              ...prev,
-              theme: { ...prev.theme, active_theme_id: theme.id },
-            }
-          : prev,
-      );
+      dispatch({
+        type: "THEME_APPLIED",
+        appliedTheme: nextTheme,
+        fallbackConfig: nextConfig,
+        themeId: theme.id,
+      });
 
       await refreshInspection();
 
@@ -624,21 +607,19 @@ export const App: React.FC = () => {
     } catch (err) {
       pushToast("error", `Falha ao aplicar tema "${theme.name}"`, formatError(err));
     } finally {
-      setApplyingThemeId(null);
+      dispatch({ type: "SET_APPLYING_THEME", themeId: null });
     }
   };
 
   // Cheatsheet handler
   const handleUpdateCheatsheet = (items: CheatsheetItem[]) => {
-    setDraftConfig((prev) => (prev ? { ...prev, cheatsheet: items } : prev));
+    dispatch({ type: "UPDATE_CHEATSHEET", items });
   };
 
   // Backup import handler
   const handleConfigImported = async (cfg: VellumConfig) => {
-    setSavedConfig(cfg);
-    setDraftConfig(cfg);
     const themeList = await tauriApi.listThemes().catch(() => themes);
-    setThemes(themeList);
+    dispatch({ type: "CONFIG_IMPORTED", config: cfg, themes: themeList });
     const active = themeList.find((t) => t.id === cfg.theme.active_theme_id);
     if (active) applyUiTokensToRoot(active);
     await refreshInspection();
@@ -693,7 +674,7 @@ export const App: React.FC = () => {
     <>
       <Layout
         activeRoute={route}
-        onNavigate={setRoute}
+        onNavigate={(next) => dispatch({ type: "SET_ROUTE", route: next })}
         isDirty={isDirty}
         isApplying={isApplying}
         onRequestApply={handleRequestApply}
@@ -718,12 +699,12 @@ export const App: React.FC = () => {
         onUpdateAll={() => void handleUpdateAll()}
         onClearCache={() => void handleClearCache()}
         onOpenBackupsFolder={() => void handleOpenBackupsFolder()}
-        onOpenCommandPalette={() => setShowPalette(true)}
-        onOpenWelcome={() => setShowWelcome(true)}
+        onOpenCommandPalette={() => dispatch({ type: "SET_SHOW_PALETTE", value: true })}
+        onOpenWelcome={() => dispatch({ type: "SET_SHOW_WELCOME", value: true })}
         appVersion={APP_VERSION}
         inspection={inspection}
         showLegacyModal={showLegacyModal}
-        onCloseLegacyModal={() => setShowLegacyModal(false)}
+        onCloseLegacyModal={() => dispatch({ type: "SET_SHOW_LEGACY_MODAL", value: false })}
         onConfirmLegacyApply={(migrateReplace) => void executeApply(migrateReplace)}
       >
         {route === "tools" && (
@@ -746,7 +727,7 @@ export const App: React.FC = () => {
             onUpdateAll={() => void handleUpdateAll()}
             onInstallAiKit={() => void handleInstallAiKit()}
             onUninstallTool={(id) => void handleUninstallTool(id)}
-            onPreviewTool={(tool) => setPreviewTool(tool)}
+            onPreviewTool={(tool) => dispatch({ type: "SET_PREVIEW_TOOL", tool })}
           />
         )}
 
@@ -772,7 +753,7 @@ export const App: React.FC = () => {
             onApplyTheme={(theme) => void handleApplyTheme(theme)}
             onRefreshThemes={async () => {
               const updated = await tauriApi.listThemes();
-              setThemes(updated);
+              dispatch({ type: "SET_THEMES", themes: updated });
             }}
             onToast={pushToast}
           />
@@ -802,16 +783,16 @@ export const App: React.FC = () => {
 
       <CommandPalette
         open={showPalette}
-        onClose={() => setShowPalette(false)}
+        onClose={() => dispatch({ type: "SET_SHOW_PALETTE", value: false })}
         catalog={catalog}
         themes={themes}
         providers={providers}
         activeProviderId={selectedProviderId}
-        onNavigate={setRoute}
-        onPreviewTool={(tool) => setPreviewTool(tool)}
+        onNavigate={(next) => dispatch({ type: "SET_ROUTE", route: next })}
+        onPreviewTool={(tool) => dispatch({ type: "SET_PREVIEW_TOOL", tool })}
         onApplyTheme={(theme) => void handleApplyTheme(theme)}
         onSelectProvider={handleSelectProvider}
-        onOpenWelcome={() => setShowWelcome(true)}
+        onOpenWelcome={() => dispatch({ type: "SET_SHOW_WELCOME", value: true })}
         onRequestApply={handleRequestApply}
         onCheckUpdates={() => void handleCheckUpdates()}
         onRefreshStatuses={() => void loadStatuses(selectedProviderId)}
@@ -823,7 +804,7 @@ export const App: React.FC = () => {
         providerAvailable={activeProvider?.available ?? false}
         canInstall={activeProvider?.capabilities.can_install ?? false}
         isBusy={previewTool !== null && busyToolId === previewTool.id}
-        onClose={() => setPreviewTool(null)}
+        onClose={() => dispatch({ type: "SET_PREVIEW_TOOL", tool: null })}
         onInstall={(id) => void handleInstallTool(id)}
       />
 
@@ -838,10 +819,10 @@ export const App: React.FC = () => {
         onSelectProvider={handleSelectProvider}
         onPreviewTheme={handlePreviewThemeDraft}
         onNavigateAndClose={(target) => {
-          setShowWelcome(false);
-          setRoute(target);
+          dispatch({ type: "SET_SHOW_WELCOME", value: false });
+          dispatch({ type: "SET_ROUTE", route: target });
         }}
-        onClose={() => setShowWelcome(false)}
+        onClose={() => dispatch({ type: "SET_SHOW_WELCOME", value: false })}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

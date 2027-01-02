@@ -6,7 +6,7 @@
 
 **Hub desktop moderno para instalar, atualizar e configurar seu ambiente PowerShell no Windows — sem editar arquivos na mão e sem poluir o Painel de Controle.**
 
-![Status](https://img.shields.io/badge/status-beta%20(v0.9.0--beta.5)-89b4fa?style=flat-square&labelColor=1e1e2e)
+![Status](https://img.shields.io/badge/status-beta%20(v0.9.5--beta.6)-89b4fa?style=flat-square&labelColor=1e1e2e)
 ![Platform](https://img.shields.io/badge/plataforma-Windows%2010%2F11-89b4fa?style=flat-square&labelColor=1e1e2e)
 ![Stack](https://img.shields.io/badge/stack-Rust%20%7C%20Tauri%202%20%7C%20React-cba6f7?style=flat-square&labelColor=1e1e2e)
 ![License](https://img.shields.io/badge/licen%C3%A7a-MIT-a6e3a1?style=flat-square&labelColor=1e1e2e)
@@ -19,13 +19,13 @@
 ---
 
 > [!WARNING]
-> **Projeto em desenvolvimento ativo (Beta `v0.6.0-beta.2`)**
+> **Projeto em desenvolvimento ativo (Beta `v0.9.5-beta.6`)**
 >
-> O Vellum já funciona localmente no Windows com testes automatizados (`61/61` unit tests Rust + `clippy` limpo + build TypeScript/Vite), mas ainda está em fase Beta:
-> - **Faça backup** das suas configurações antes de testar em máquinas de produção (o Vellum também cria backup automático com rotação antes de alterar).
+> O Vellum já funciona diariamente no Windows com suíte automatizada (**84 testes Rust** + `clippy -D warnings` limpo + build TypeScript/Vite), mas ainda está em fase Beta rumo ao `v1.0.0`:
+> - **Faça backup** das suas configurações antes de testar em máquinas de produção (o Vellum também cria backup automático com rotação e migra `vellum.toml` `v1 → v2` com segurança).
 > - **Dois motores de pacotes ativos:** `ScoopProvider` e o motor próprio **`GitHubReleaseProvider`** (download paralelo com verificação SHA-256 em `~/.config/vellum/managed/bin`, sem depender do Scoop).
-> - **Novo visual Beta:** interface inspirada no Prism com sidebar flutuante retrátil, paleta `Ctrl+K`, **Portal de Boas-Vindas** e **demonstrações animadas ao vivo** para todas as 12 CLIs.
-> - **Bugs, regressões e mudanças de schema** podem ocorrer enquanto o projeto evolui. Use as [Issues](https://github.com/bnd-sants/Vellum/issues) para relatar problemas ou sugerir melhorias!
+> - **Motor AST, Dev Runner & Servidor MCP nativo (`vellum-cli.exe`):** 11 ferramentas via `stdio` (`smart_map` com Personalized PageRank, `read_compressed`, `read_symbol`, `read_outline`, `find_references`, **`project_check`** com ambiente MSVC/Cargo automático e saída filtrada, modo lote/batch e configuração 1-clique para Antigravity).
+> - **Bugs e ajustes finais rumo ao RC** ainda podem ocorrer. Use as [Issues](https://github.com/bnd-sants/Vellum/issues) para relatar problemas ou sugerir melhorias!
 
 ---
 

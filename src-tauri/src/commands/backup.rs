@@ -108,7 +108,7 @@ pub async fn import_config_from_file(
             "Arquivo de configuração muito grande ({file_len} bytes; máximo 5 MB)."
         )));
     }
-    let content = fs::read_to_string(target)?;
+    let (content, _encoding) = crate::services::fs_util::read_text_lossless_legacy(target)?;
     let hint = target
         .extension()
         .and_then(|e| e.to_str())
