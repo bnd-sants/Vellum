@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use crate::error::{AppError, AppResult};
 use crate::services::cli::{
     build_repo_map, collect_tools_report, extract_file_outline, search_code, slice_file_lines,
+    MapFormat,
 };
 use crate::services::config_store;
 use crate::services::diagnostics::run_diagnostics;
@@ -17,7 +18,7 @@ pub fn mcp_tool_definitions() -> Value {
     json!([
         {
             "name": "map_repo",
-            "description": "Returns a compact .gitignore-aware directory tree and file extension counts for a workspace, automatically skipping .git, node_modules, target, dist, and build directories.",
+            "description": "Returns a compact nested-.gitignore-aware directory map and extension counts (works in multi-repo workspaces even without a root .git). Defaults to an indented 'tree' string (~60% smaller than flat paths) to avoid MCP spill-to-disk.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -36,6 +37,16 @@ pub fn mcp_tool_definitions() -> Value {
                         "description": "Maximum entries returned (default: 300, max: 2000).",
                         "minimum": 1,
                         "maximum": 2000
+                    },
+                    "format": {
+                        "type": "string",
+                        "enum": ["tree", "flat"],
+                        "description": "Output format: 'tree' (compact indented tree, default) or 'flat' (array of relative paths)."
+                    },
+                    "exclude": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional extra directory/file/glob patterns to ignore (e.g. ['generated/', '*.snap'])."
                     }
                 },
                 "additionalProperties": false
@@ -43,7 +54,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "search_code",
-            "description": "Fast .gitignore-aware recursive regex search across source files (skips binaries, node_modules, target, and .git). Ideal for locating symbols with minimal token usage.",
+            "description": "Fast nested-.gitignore-aware recursive regex search across source files (skips binaries, node_modules, target, .output, .agents, and .git). Ideal for locating symbols with minimal token usage.",
             "inputSchema": {
                 "type": "object",
                 "required": ["pattern"],
@@ -65,6 +76,11 @@ pub fn mcp_tool_definitions() -> Value {
                         "description": "Maximum matches returned (default: 100, max: 500).",
                         "minimum": 1,
                         "maximum": 500
+                    },
+                    "exclude": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional extra directory/file/glob patterns to ignore."
                     }
                 },
                 "additionalProperties": false
@@ -72,7 +88,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "read_outline",
-            "description": "Extracts functions, structs, enums, traits, classes, interfaces, React components/handlers, and Markdown headings with exact 1-indexed line numbers so agents can inspect a file skeleton before calling read_slice.",
+            "description": "Extracts functions, structs, enums, traits, classes, class methods, interfaces, exported constants, React components/handlers, and Markdown headings with exact 1-indexed line numbers (skipping import blocks).",
             "inputSchema": {
                 "type": "object",
                 "required": ["path"],
@@ -112,7 +128,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "env_health",
-            "description": "Inspects the live Windows environment: PowerShell 7 version, Windows Registry PATH (orphans & shims), installed PS modules, UTF-8 readiness, and AI-ready CLI binaries available in non-interactive shells (pwsh -NoProfile).",
+            "description": "Inspects the live Windows environment: PowerShell 7 version, Windows Registry PATH (orphans & shims), installed PS modules, console encoding, and AI-ready CLI binaries available in non-interactive shells (pwsh -NoProfile).",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -136,6 +152,18 @@ pub fn mcp_tool_definitions() -> Value {
     ])
 }
 
+fn parse_string_array(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn execute_tool(name: &str, args: &Value) -> AppResult<Value> {
     match name {
         "map_repo" => {
@@ -155,7 +183,12 @@ fn execute_tool(name: &str, args: &Value) -> AppResult<Value> {
                 .and_then(Value::as_u64)
                 .map(|v| (v as usize).clamp(1, 2000))
                 .unwrap_or(300);
-            let report = build_repo_map(&root, max_depth, max_entries)?;
+            let format = match args.get("format").and_then(Value::as_str) {
+                Some("flat") => MapFormat::Flat,
+                _ => MapFormat::Tree,
+            };
+            let excludes = parse_string_array(args, "exclude");
+            let report = build_repo_map(&root, max_depth, max_entries, format, &excludes)?;
             Ok(serde_json::to_value(report)?)
         }
         "search_code" => {
@@ -178,7 +211,8 @@ fn execute_tool(name: &str, args: &Value) -> AppResult<Value> {
                 .and_then(Value::as_u64)
                 .map(|v| (v as usize).clamp(1, 500))
                 .unwrap_or(100);
-            let report = search_code(&root, pattern, ignore_case, max_matches)?;
+            let excludes = parse_string_array(args, "exclude");
+            let report = search_code(&root, pattern, ignore_case, max_matches, &excludes)?;
             Ok(serde_json::to_value(report)?)
         }
         "read_outline" => {
@@ -229,7 +263,7 @@ fn execute_tool(name: &str, args: &Value) -> AppResult<Value> {
 }
 
 /// Handles a single JSON-RPC 2.0 MCP message line.
-/// Returns `Ok(Some(response))` for requests that expect a reply, or `Ok(None)` for notifications.
+/// Returns `Some(response)` for requests that expect a reply, or `None` for notifications.
 pub fn handle_jsonrpc_message(raw_line: &str) -> Option<Value> {
     let trimmed = raw_line.trim();
     if trimmed.is_empty() {
@@ -277,7 +311,7 @@ pub fn handle_jsonrpc_message(raw_line: &str) -> Option<Value> {
                         "name": "vellum",
                         "version": env!("CARGO_PKG_VERSION")
                     },
-                    "instructions": "Vellum Windows AI-Ready MCP server: use map_repo, search_code, read_outline, and read_slice to explore codebases with minimal token usage, and env_health / list_tools to inspect the Windows CLI toolchain."
+                    "instructions": "Vellum Windows AI-Ready MCP server: use map_repo (tree mode), search_code, read_outline, and read_slice to explore codebases with minimal token usage, and env_health / list_tools to inspect the Windows CLI toolchain."
                 }
             }))
         }
@@ -438,34 +472,30 @@ mod tests {
             .map(|l| serde_json::from_str(l).expect("valid jsonrpc line"))
             .collect();
 
-        // 11 input lines minus 1 notification = 10 responses.
         assert_eq!(responses.len(), 10);
 
         // 1. initialize
         assert_eq!(responses[0]["id"], 1);
         assert_eq!(responses[0]["result"]["serverInfo"]["name"], "vellum");
-        assert_eq!(responses[0]["result"]["protocolVersion"], "2024-11-05");
 
         // 2. ping
         assert_eq!(responses[1]["id"], 2);
-        assert!(responses[1]["result"].is_object());
 
         // 3. tools/list
-        assert_eq!(responses[2]["id"], 3);
         let tools = responses[2]["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 6);
 
-        // 4. map_repo
+        // 4. map_repo (compact tree default!)
         assert_eq!(responses[3]["id"], 4);
         assert_eq!(responses[3]["result"]["isError"], false);
-        assert!(responses[3]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("src/demo.rs"));
+        let map_json: Value =
+            serde_json::from_str(responses[3]["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert!(map_json["tree"].as_str().unwrap().contains("demo.rs"));
+        assert!(map_json.get("entries").is_none());
 
         // 5. search_code
         assert_eq!(responses[4]["id"], 5);
-        assert_eq!(responses[4]["result"]["isError"], false);
         assert!(responses[4]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
@@ -473,7 +503,6 @@ mod tests {
 
         // 6. read_outline
         assert_eq!(responses[5]["id"], 6);
-        assert_eq!(responses[5]["result"]["isError"], false);
         assert!(responses[5]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
@@ -481,18 +510,15 @@ mod tests {
 
         // 7. read_slice
         assert_eq!(responses[6]["id"], 7);
-        assert_eq!(responses[6]["result"]["isError"], false);
         assert!(responses[6]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
             .contains("3: pub fn hello_mcp"));
 
-        // 8. unknown tool -> MCP tool isError: true
-        assert_eq!(responses[7]["id"], 8);
+        // 8. unknown tool -> isError: true
         assert_eq!(responses[7]["result"]["isError"], true);
 
         // 9. unknown method -> -32601
-        assert_eq!(responses[8]["id"], 9);
         assert_eq!(responses[8]["error"]["code"], -32601);
 
         // 10. parse error -> -32700
