@@ -4274,7 +4274,7 @@ dependencies = [
 
 [[package]]
 name = "vellum"
-version = "0.7.0-beta.3"
+version = "0.8.0-beta.4"
 dependencies = [
  "anyhow",
  "async-trait",

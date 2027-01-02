@@ -92,23 +92,64 @@ pub struct FileSliceReport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct CliToolReport {
-    provider: String,
-    total_catalog: usize,
-    installed_count: usize,
-    tools: Vec<CliToolRow>,
+pub struct CliToolReport {
+    pub provider: String,
+    pub total_catalog: usize,
+    pub installed_count: usize,
+    pub tools: Vec<CliToolRow>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct CliToolRow {
-    id: String,
-    binary: String,
-    category: String,
-    managed_by_default: bool,
-    ai_recommended: bool,
-    installed: bool,
-    version: Option<String>,
-    source: Option<String>,
+pub struct CliToolRow {
+    pub id: String,
+    pub binary: String,
+    pub category: String,
+    pub managed_by_default: bool,
+    pub ai_recommended: bool,
+    pub installed: bool,
+    pub version: Option<String>,
+    pub source: Option<String>,
+}
+
+/// Collects catalog and live installation statuses for CLI & MCP tools.
+pub fn collect_tools_report(provider_override: Option<String>) -> AppResult<CliToolReport> {
+    let cfg = config_store::load_config()?;
+    let provider_id = provider_override.unwrap_or_else(|| cfg.active_provider.clone());
+    let registry = ProviderRegistry::default_registry();
+    let provider = registry.get(&provider_id).ok_or_else(|| {
+        AppError::NotFound(format!("Provider '{provider_id}' não encontrado."))
+    })?;
+    let catalog = default_catalog();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| AppError::Other(format!("Erro ao inicializar runtime CLI: {e}")))?;
+    let statuses = rt.block_on(provider.list_statuses(&catalog))?;
+
+    let rows: Vec<CliToolRow> = catalog
+        .iter()
+        .map(|spec| {
+            let st = statuses.iter().find(|s| s.id == spec.id);
+            CliToolRow {
+                id: spec.id.clone(),
+                binary: spec.binary_name.clone(),
+                category: spec.category.clone(),
+                managed_by_default: spec.managed_by_default,
+                ai_recommended: spec.ai_recommended,
+                installed: st.is_some_and(|s| s.installed),
+                version: st.and_then(|s| s.installed_version.clone()),
+                source: st.and_then(|s| s.source.clone()),
+            }
+        })
+        .collect();
+
+    let installed_count = rows.iter().filter(|r| r.installed).count();
+    Ok(CliToolReport {
+        provider: provider_id,
+        total_catalog: rows.len(),
+        installed_count,
+        tools: rows,
+    })
 }
 
 /// Writes to stdout safely without panicking on `BrokenPipe` (e.g. `| Select-Object -First 15`).
@@ -822,6 +863,7 @@ USO (use vellum-cli para execução síncrona em terminal/agentes de IA):\n\
                                       Extrai símbolos/funções/handlers com número de linha exato\n\
   vellum-cli slice <arquivo> <inicio>:<fim> [--json] [--pretty]\n\
                                       Lê apenas o trecho exato indicado pelo outline ou search\n\
+  vellum-cli mcp                      Inicia servidor MCP (JSON-RPC 2.0 via stdio — zero background)\n\
   vellum-cli --version                Exibe a versão do Vellum\n\
   vellum-cli --help                   Exibe esta ajuda",
         env!("CARGO_PKG_VERSION")
@@ -907,44 +949,7 @@ fn run_cli_subcommand(sub: &str, rest: &[String]) -> AppResult<()> {
             Ok(())
         }
         "tools" => {
-            let cfg = config_store::load_config()?;
-            let provider_id =
-                parse_flag_value(rest, "--provider").unwrap_or_else(|| cfg.active_provider.clone());
-            let registry = ProviderRegistry::default_registry();
-            let provider = registry.get(&provider_id).ok_or_else(|| {
-                AppError::NotFound(format!("Provider '{provider_id}' não encontrado."))
-            })?;
-            let catalog = default_catalog();
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| AppError::Other(format!("Erro ao inicializar runtime CLI: {e}")))?;
-            let statuses = rt.block_on(provider.list_statuses(&catalog))?;
-
-            let rows: Vec<CliToolRow> = catalog
-                .iter()
-                .map(|spec| {
-                    let st = statuses.iter().find(|s| s.id == spec.id);
-                    CliToolRow {
-                        id: spec.id.clone(),
-                        binary: spec.binary_name.clone(),
-                        category: spec.category.clone(),
-                        managed_by_default: spec.managed_by_default,
-                        ai_recommended: spec.ai_recommended,
-                        installed: st.is_some_and(|s| s.installed),
-                        version: st.and_then(|s| s.installed_version.clone()),
-                        source: st.and_then(|s| s.source.clone()),
-                    }
-                })
-                .collect();
-
-            let installed_count = rows.iter().filter(|r| r.installed).count();
-            let report = CliToolReport {
-                provider: provider_id,
-                total_catalog: rows.len(),
-                installed_count,
-                tools: rows,
-            };
+            let report = collect_tools_report(parse_flag_value(rest, "--provider"))?;
 
             if as_json {
                 write_stdout_line(&serialize_json(&report, pretty)?)?;
@@ -1087,6 +1092,10 @@ fn run_cli_subcommand(sub: &str, rest: &[String]) -> AppResult<()> {
                 }
                 write_stdout(&buf)?;
             }
+            Ok(())
+        }
+        "mcp" => {
+            crate::services::mcp::run_mcp_stdio()?;
             Ok(())
         }
         other => Err(AppError::Validation(format!(

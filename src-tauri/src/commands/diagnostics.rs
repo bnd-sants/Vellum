@@ -94,3 +94,19 @@ pub async fn get_ai_agent_guide(state: State<'_, AppState>) -> AppResult<String>
     .await
     .map_err(|e| crate::error::AppError::Other(format!("Falha ao gerar guia de IA: {e}")))?
 }
+
+/// Resolves the companion `vellum-cli.exe` path alongside the running Vellum binary
+/// so the Diagnostics screen can generate a copy-pasteable MCP configuration snippet.
+#[tauri::command]
+pub fn get_cli_executable_path() -> AppResult<String> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let companion = dir.join("vellum-cli.exe");
+            if companion.exists() {
+                return Ok(companion.to_string_lossy().into_owned());
+            }
+            return Ok(companion.to_string_lossy().into_owned());
+        }
+    }
+    Ok("vellum-cli.exe".to_string())
+}
