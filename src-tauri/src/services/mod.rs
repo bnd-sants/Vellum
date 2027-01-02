@@ -1,4 +1,5 @@
 pub mod cli;
+pub mod code_intel;
 pub mod config_store;
 pub mod diagnostics;
 pub mod diff_util;

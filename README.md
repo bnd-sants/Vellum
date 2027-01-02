@@ -6,7 +6,7 @@
 
 **Hub desktop moderno para instalar, atualizar e configurar seu ambiente PowerShell no Windows — sem editar arquivos na mão e sem poluir o Painel de Controle.**
 
-![Status](https://img.shields.io/badge/status-beta%20(v0.8.0--beta.4)-89b4fa?style=flat-square&labelColor=1e1e2e)
+![Status](https://img.shields.io/badge/status-beta%20(v0.9.0--beta.5)-89b4fa?style=flat-square&labelColor=1e1e2e)
 ![Platform](https://img.shields.io/badge/plataforma-Windows%2010%2F11-89b4fa?style=flat-square&labelColor=1e1e2e)
 ![Stack](https://img.shields.io/badge/stack-Rust%20%7C%20Tauri%202%20%7C%20React-cba6f7?style=flat-square&labelColor=1e1e2e)
 ![License](https://img.shields.io/badge/licen%C3%A7a-MIT-a6e3a1?style=flat-square&labelColor=1e1e2e)

@@ -262,6 +262,12 @@ export interface EnvironmentDiagnostics {
   console_encoding?: string;
 }
 
+export interface AstCacheStats {
+  cache_dir: string;
+  workspace_files: number;
+  total_bytes: number;
+}
+
 export type AppRoute =
   | "tools"
   | "profile"

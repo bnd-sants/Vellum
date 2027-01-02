@@ -110,3 +110,13 @@ pub fn get_cli_executable_path() -> AppResult<String> {
     }
     Ok("vellum-cli.exe".to_string())
 }
+
+#[tauri::command]
+pub fn get_ast_cache_stats() -> AppResult<crate::services::code_intel::AstCacheStats> {
+    crate::services::code_intel::get_ast_cache_stats()
+}
+
+#[tauri::command]
+pub fn clear_ast_cache() -> AppResult<usize> {
+    crate::services::code_intel::clear_ast_cache()
+}

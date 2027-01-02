@@ -79,7 +79,11 @@ pub struct RepoMapReport {
 pub struct OutlineSymbol {
     pub kind: String,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     pub line: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<usize>,
     pub signature: String,
 }
 
@@ -357,6 +361,68 @@ fn is_path_ignored(path: &Path, lower_name: &str, is_dir: bool, rules: &[IgnoreR
         }
     }
     ignored
+}
+
+/// Collects all non-ignored files in a workspace (recursively respecting nested `.gitignore`
+/// files, `IGNORED_DIRS`, and optional `extra_excludes`) up to `max_files`.
+pub(crate) fn collect_workspace_files(
+    root: &Path,
+    extra_excludes: &[String],
+    max_files: usize,
+) -> AppResult<Vec<PathBuf>> {
+    let mut rules = build_extra_exclude_rules(root, extra_excludes);
+    let mut files = Vec::new();
+
+    fn walk_files(
+        dir: &Path,
+        rules: &mut Vec<IgnoreRule>,
+        files: &mut Vec<PathBuf>,
+        max_files: usize,
+    ) {
+        if files.len() >= max_files {
+            return;
+        }
+        let prev_len = rules.len();
+        rules.extend(load_gitignore_rules_for_dir(dir));
+
+        let Ok(read_dir) = fs::read_dir(dir) else {
+            rules.truncate(prev_len);
+            return;
+        };
+
+        let mut children: Vec<(PathBuf, String, bool)> = Vec::new();
+        for item in read_dir.flatten() {
+            let path = item.path();
+            let name = item.file_name().to_string_lossy().to_string();
+            let lower = name.to_ascii_lowercase();
+            let Ok(meta) = item.metadata() else {
+                continue;
+            };
+            let is_dir = meta.is_dir();
+            if is_path_ignored(&path, &lower, is_dir, rules) {
+                continue;
+            }
+            children.push((path, name, is_dir));
+        }
+
+        children.sort_by_key(|a| a.1.to_ascii_lowercase());
+
+        for (path, _, is_dir) in children {
+            if files.len() >= max_files {
+                break;
+            }
+            if is_dir {
+                walk_files(&path, rules, files, max_files);
+            } else {
+                files.push(path);
+            }
+        }
+
+        rules.truncate(prev_len);
+    }
+
+    walk_files(root, &mut rules, &mut files, max_files);
+    Ok(files)
 }
 
 // ---------------------------------------------------------------------------
@@ -829,69 +895,6 @@ fn detect_language(path: &Path) -> &'static str {
     }
 }
 
-fn regex_rust() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(fn|struct|enum|trait|mod|type|const|impl(?:<[^>]*>)?)\s+([A-Za-z_][A-Za-z0-9_:<>]*)",
-        )
-        .expect("valid rust outline regex")
-    })
-}
-
-/// Top-level / declaration regex for TS/JS. Requires `=` for `type` aliases so inline
-/// `import { type Foo, type Bar }` never produces false positives.
-fn regex_ts_decl() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:(function|class|interface|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)|(type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^=]*>)?\s*=)",
-        )
-        .expect("valid ts decl regex")
-    })
-}
-
-/// Matches any `export const NAME ... = ...` so we can classify it accurately as
-/// `component`, `fn`, or `const`.
-fn regex_ts_export_const() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"^\s*export\s+const\s+([A-Za-z_$][A-Za-z0-9_$]*)\b(.*)$")
-            .expect("valid ts export const regex")
-    })
-}
-
-/// Matches local arrow functions and `useCallback` handlers inside React components / modules.
-fn regex_ts_local_fn() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"^\s*const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=]+)?=\s*(?:useCallback\(\s*)?(?:async\s+)?\([^)]*\)\s*(?::[^=]+)?=>",
-        )
-        .expect("valid ts local fn regex")
-    })
-}
-
-/// Matches class methods inside a TS/JS class body (e.g. `async approvePlan(id: string)` or
-/// `private updateDraftPlan(`), excluding control-flow statements.
-fn regex_ts_class_method() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"^\s+(?:(?:public|private|protected|static|readonly|override|abstract|async|get|set)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(",
-        )
-        .expect("valid ts class method regex")
-    })
-}
-
-fn regex_py() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"^\s*(?:async\s+)?(def|class)\s+([A-Za-z_][A-Za-z0-9_]*)")
-            .expect("valid py outline regex")
-    })
-}
-
 fn regex_ps() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -900,97 +903,14 @@ fn regex_ps() -> &'static Regex {
     })
 }
 
-fn regex_go() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"^\s*(?:(func)\s+(?:\([^)]+\)\s+)?([A-Za-z_][A-Za-z0-9_]*)|(type)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:struct|interface))",
-        )
-        .expect("valid go outline regex")
-    })
-}
-
 fn regex_md_heading() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^(#{1,3})\s+(.+)$").expect("valid md heading regex"))
 }
 
-fn is_pascal_case(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    first.is_ascii_uppercase() && chars.any(|c| c.is_ascii_lowercase())
-}
-
-fn classify_ts_export_const(name: &str, rest: &str) -> &'static str {
-    let is_react_fc = rest.contains("React.FC")
-        || rest.contains("React.FunctionComponent")
-        || rest.contains(": FC<")
-        || rest.contains(": FC ")
-        || rest.contains("forwardRef(")
-        || rest.contains("memo(");
-    if is_react_fc {
-        return "component";
-    }
-    let rhs = rest.split_once('=').map(|(_, r)| r.trim()).unwrap_or("");
-    let is_arrow_or_fn = rhs.starts_with('(')
-        || rhs.starts_with("async (")
-        || rhs.starts_with("async(")
-        || rhs.starts_with("function")
-        || rhs.contains("=>");
-    if is_arrow_or_fn {
-        if is_pascal_case(name) {
-            "component"
-        } else {
-            "fn"
-        }
-    } else {
-        "const"
-    }
-}
-
-/// Counts `{` and `}` outside quoted strings and single-line `//` comments so class method
-/// depth tracking stays accurate even on large repositories.
-fn count_brace_delta(line: &str) -> isize {
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    let mut in_quote: Option<u8> = None;
-    let mut delta = 0isize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = in_quote {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == q {
-                in_quote = None;
-            }
-        } else {
-            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-                break;
-            }
-            if b == b'\'' || b == b'"' || b == b'`' {
-                in_quote = Some(b);
-            } else if b == b'{' {
-                delta += 1;
-            } else if b == b'}' {
-                delta -= 1;
-            }
-        }
-        i += 1;
-    }
-    delta
-}
-
-const TS_CONTROL_FLOW_KEYWORDS: &[&str] = &[
-    "if", "for", "while", "switch", "catch", "return", "throw", "new", "typeof", "await", "super",
-    "else", "try", "finally", "delete", "void",
-];
-
-/// Extracts top-level symbols, class methods, and handlers with 1-indexed line numbers so AI
-/// agents can inspect a file's skeleton before reading targeted slices.
+/// Extracts top-level symbols, class methods, and handlers with 1-indexed line spans.
+/// Uses native `tree-sitter` AST parsing for TypeScript/TSX, JavaScript/JSX, Rust, Python,
+/// Go, CSS, and JSON, with clean regex fallback for PowerShell and Markdown.
 pub fn extract_file_outline(path: &Path) -> AppResult<FileOutlineReport> {
     if !path.exists() {
         return Err(AppError::NotFound(format!(
@@ -1020,135 +940,54 @@ pub fn extract_file_outline(path: &Path) -> AppResult<FileOutlineReport> {
     }
 
     let content = String::from_utf8_lossy(&bytes);
+    let total_lines = content.lines().count();
+
+    if let Some(ast_lang) = crate::services::code_intel::detect_ast_language(path) {
+        let extracted = crate::services::code_intel::extract_ast_symbols(ast_lang, &content)?;
+        let symbols = extracted
+            .into_iter()
+            .map(|s| OutlineSymbol {
+                kind: s.kind,
+                name: s.name,
+                parent: s.parent,
+                line: s.start_line,
+                end_line: Some(s.end_line),
+                signature: s.signature,
+            })
+            .collect();
+        return Ok(FileOutlineReport {
+            path: path.to_string_lossy().into_owned(),
+            language: ast_lang.as_str().to_string(),
+            total_lines,
+            symbols,
+        });
+    }
+
+    // Fallback for PowerShell and Markdown
     let language = detect_language(path);
     let mut symbols = Vec::new();
-    let mut total_lines = 0usize;
-
-    // TS/JS lightweight structural state for skipping multi-line imports and tracking class methods.
-    let mut in_import_block = false;
-    let mut brace_depth: isize = 0;
-    let mut class_stack: Vec<isize> = Vec::new(); // brace_depth of each open class body
-
     for (idx, raw_line) in content.lines().enumerate() {
-        total_lines = idx + 1;
         let line_no = idx + 1;
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
             continue;
         }
-
-        if language == "typescript" || language == "javascript" {
-            let depth_before = brace_depth;
-            let delta = count_brace_delta(raw_line);
-            brace_depth = (brace_depth + delta).max(0);
-
-            // Track multi-line `import { ... } from '...'` blocks so inline `type X` is ignored.
-            if in_import_block {
-                if trimmed.contains("} from") || trimmed.ends_with(';') || trimmed.starts_with('}') {
-                    in_import_block = false;
-                }
-                while class_stack.last().is_some_and(|&d| brace_depth < d) {
-                    class_stack.pop();
-                }
-                continue;
-            }
-            if trimmed.starts_with("import ") || trimmed.starts_with("import{") {
-                if trimmed.contains('{') && !trimmed.contains('}') {
-                    in_import_block = true;
-                }
-                continue;
-            }
-            if trimmed.starts_with("//") || trimmed.starts_with('*') || trimmed.starts_with("/*") {
-                while class_stack.last().is_some_and(|&d| brace_depth < d) {
-                    class_stack.pop();
-                }
-                continue;
-            }
-
-            let in_class_member_level = class_stack
-                .last()
-                .is_some_and(|&class_body_depth| depth_before == class_body_depth);
-
-            let matched: Option<(String, String)> = if in_class_member_level {
-                regex_ts_class_method()
-                    .captures(raw_line)
-                    .and_then(|c| {
-                        let name = c[1].to_string();
-                        if TS_CONTROL_FLOW_KEYWORDS.contains(&name.as_str()) {
-                            return None;
-                        }
-                        Some(("method".to_string(), name))
-                    })
-            } else if let Some(c) = regex_ts_decl().captures(raw_line) {
-                if let (Some(k), Some(n)) = (c.get(1), c.get(2)) {
-                    let kind = k.as_str().to_string();
-                    if kind == "class" {
-                        class_stack.push(depth_before + 1);
-                    }
-                    Some((kind, n.as_str().to_string()))
-                } else if let (Some(k), Some(n)) = (c.get(3), c.get(4)) {
-                    Some((k.as_str().to_string(), n.as_str().to_string()))
-                } else {
-                    None
-                }
-            } else if let Some(c) = regex_ts_export_const().captures(raw_line) {
-                let name = c[1].to_string();
-                let rest = &c[2];
-                let kind = classify_ts_export_const(&name, rest).to_string();
-                Some((kind, name))
-            } else {
-                regex_ts_local_fn()
-                    .captures(raw_line)
-                    .map(|c| ("fn".to_string(), c[1].to_string()))
-            };
-
-            while class_stack.last().is_some_and(|&d| brace_depth < d) {
-                class_stack.pop();
-            }
-
-            if let Some((kind, name)) = matched {
-                let signature = truncate_signature(trimmed);
-                symbols.push(OutlineSymbol {
-                    kind,
-                    name,
-                    line: line_no,
-                    signature,
-                });
-            }
-            continue;
-        }
-
         let matched: Option<(String, String)> = match language {
-            "rust" => regex_rust().captures(raw_line).map(|c| {
-                let kind = c[1].split('<').next().unwrap_or(&c[1]).to_string();
-                (kind, c[2].to_string())
-            }),
-            "python" => regex_py()
-                .captures(raw_line)
-                .map(|c| (c[1].to_string(), c[2].to_string())),
             "powershell" => regex_ps()
                 .captures(raw_line)
                 .map(|c| (c[1].to_ascii_lowercase(), c[2].to_string())),
-            "go" => regex_go().captures(raw_line).and_then(|c| {
-                if let (Some(k), Some(n)) = (c.get(1), c.get(2)) {
-                    Some((k.as_str().to_string(), n.as_str().to_string()))
-                } else if let (Some(k), Some(n)) = (c.get(3), c.get(4)) {
-                    Some((k.as_str().to_string(), n.as_str().to_string()))
-                } else {
-                    None
-                }
-            }),
             "markdown" => regex_md_heading()
                 .captures(raw_line)
                 .map(|c| (format!("h{}", c[1].len()), c[2].trim().to_string())),
             _ => None,
         };
-
         if let Some((kind, name)) = matched {
             symbols.push(OutlineSymbol {
                 kind,
                 name,
+                parent: None,
                 line: line_no,
+                end_line: None,
                 signature: truncate_signature(trimmed),
             });
         }
@@ -1186,10 +1025,19 @@ USO (use vellum-cli para execução síncrona em terminal/agentes de IA):\n\
   vellum-cli search <regex> [pasta] [-i] [--max-matches N] [--exclude PAT] [--json] [--pretty]\n\
                                       Busca recursiva respeitando .gitignore aninhados (nunca trava em stdin)\n\
   vellum-cli outline <arquivo> [--json] [--pretty]\n\
-                                      Extrai símbolos, métodos de classe e handlers com linha exata\n\
+                                      Extrai símbolos, métodos e spans exatos via tree-sitter AST\n\
+  vellum-cli symbol <arquivo> <nome> [--context N] [--json] [--pretty]\n\
+                                      Lê o corpo exato de uma função/método por nome (ex.: Classe.metodo)\n\
+  vellum-cli compress <arquivo> [--min-body-lines N] [--json] [--pretty]\n\
+                                      Retorna esqueleto AST sem corpos longos (estilo Repomix)\n\
+  vellum-cli refs <simbolo> [pasta] [--max-results N] [--exclude PAT] [--json] [--pretty]\n\
+                                      Busca definições, imports e usos entre arquivos (com cache AST)\n\
+  vellum-cli smart-map [pasta] [--focus arquivo] [--max-tokens N] [--exclude PAT] [--json] [--pretty]\n\
+                                      Mapa arquitetural com Personalized PageRank dentro do orçamento de tokens\n\
   vellum-cli slice <arquivo> <inicio>:<fim> [--json] [--pretty]\n\
                                       Lê apenas o trecho exato indicado pelo outline ou search\n\
-  vellum-cli mcp                      Inicia servidor MCP (JSON-RPC 2.0 via stdio — zero background)\n\
+  vellum-cli cache-clear              Limpa o cache incremental do índice AST (~/.config/vellum/cache/ast-index)\n\
+  vellum-cli mcp                      Inicia servidor MCP (10 tools JSON-RPC 2.0 via stdio — zero background)\n\
   vellum-cli --version                Exibe a versão do Vellum\n\
   vellum-cli --help                   Exibe esta ajuda",
         env!("CARGO_PKG_VERSION")
@@ -1438,6 +1286,142 @@ fn run_cli_subcommand(sub: &str, rest: &[String]) -> AppResult<()> {
                     buf.push_str(&format!("{line}\n"));
                 }
                 write_stdout(&buf)?;
+            }
+            Ok(())
+        }
+        "symbol" => {
+            let context_lines = parse_flag_value(rest, "--context")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+            let pos = positional_args(rest, &["--context"]);
+            let file_arg = pos.first().copied().ok_or_else(|| {
+                AppError::Validation(
+                    "Uso: vellum-cli symbol <arquivo> <simbolo> [--context N] [--json]".to_string(),
+                )
+            })?;
+            let sym_arg = pos.get(1).copied().ok_or_else(|| {
+                AppError::Validation("Informe o nome do símbolo (ex.: Classe.metodo).".to_string())
+            })?;
+            let report =
+                crate::services::code_intel::read_symbol(Path::new(file_arg), sym_arg, context_lines)?;
+            if as_json {
+                write_stdout_line(&serialize_json(&report, pretty)?)?;
+            } else if let Some(ref lines) = report.lines {
+                let mut buf = format!("{} :: {}\n", report.path, report.query);
+                for line in lines {
+                    buf.push_str(&format!("{line}\n"));
+                }
+                write_stdout(&buf)?;
+            } else {
+                write_stdout_line(&format!(
+                    "Símbolo '{}' {} ({} candidato(s)).",
+                    report.query,
+                    if report.ambiguous { "ambíguo" } else { "não encontrado" },
+                    report.candidates.len()
+                ))?;
+            }
+            Ok(())
+        }
+        "compress" => {
+            let min_lines = parse_flag_value(rest, "--min-body-lines")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(4);
+            let pos = positional_args(rest, &["--min-body-lines"]);
+            let file_arg = pos.first().copied().ok_or_else(|| {
+                AppError::Validation(
+                    "Uso: vellum-cli compress <arquivo> [--min-body-lines N] [--json]".to_string(),
+                )
+            })?;
+            let report =
+                crate::services::code_intel::read_compressed(Path::new(file_arg), min_lines)?;
+            if as_json {
+                write_stdout_line(&serialize_json(&report, pretty)?)?;
+            } else {
+                write_stdout(&format!(
+                    "// {} ({} -> {} linhas, -{}%, {} blocos colapsados)\n{}\n",
+                    report.path,
+                    report.original_lines,
+                    report.compressed_lines,
+                    report.saved_pct,
+                    report.elided_blocks,
+                    report.content
+                ))?;
+            }
+            Ok(())
+        }
+        "refs" => {
+            let max_results = parse_flag_value(rest, "--max-results")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(100);
+            let excludes = parse_repeated_flag(rest, "--exclude");
+            let pos = positional_args(rest, &["--max-results", "--exclude"]);
+            let sym_arg = pos.first().copied().ok_or_else(|| {
+                AppError::Validation(
+                    "Uso: vellum-cli refs <simbolo> [pasta] [--max-results N] [--json]".to_string(),
+                )
+            })?;
+            let root = pos
+                .get(1)
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let report = crate::services::code_intel::find_references(
+                &root,
+                sym_arg,
+                max_results,
+                &excludes,
+            )?;
+            if as_json {
+                write_stdout_line(&serialize_json(&report, pretty)?)?;
+            } else {
+                let mut buf = format!(
+                    "Referências '{}': {} total ({} def, {} imp, {} ref | cache hits: {})\n",
+                    report.symbol,
+                    report.total_matches,
+                    report.definitions,
+                    report.imports,
+                    report.references,
+                    report.cache_hits
+                );
+                for m in &report.matches {
+                    buf.push_str(&format!("[{:^10}] {}:{} {}\n", m.kind, m.file, m.line, m.text));
+                }
+                write_stdout(&buf)?;
+            }
+            Ok(())
+        }
+        "smart-map" => {
+            let max_tokens = parse_flag_value(rest, "--max-tokens")
+                .and_then(|v| v.parse::<usize>().ok());
+            let focus = parse_repeated_flag(rest, "--focus");
+            let excludes = parse_repeated_flag(rest, "--exclude");
+            let pos = positional_args(rest, &["--max-tokens", "--focus", "--exclude"]);
+            let root = pos
+                .first()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let report =
+                crate::services::code_intel::smart_map(&root, &focus, max_tokens, &excludes)?;
+            if as_json {
+                write_stdout_line(&serialize_json(&report, pretty)?)?;
+            } else {
+                write_stdout(&format!(
+                    "SmartMap ({}/{} arquivos, ~{}/{} tokens, cache hits: {})\n{}\n",
+                    report.included_files,
+                    report.indexed_files,
+                    report.estimated_tokens,
+                    report.max_tokens,
+                    report.cache_hits,
+                    report.map
+                ))?;
+            }
+            Ok(())
+        }
+        "cache-clear" => {
+            let removed = crate::services::code_intel::clear_ast_cache()?;
+            if as_json {
+                write_stdout_line(&serialize_json(&serde_json::json!({ "removed": removed }), pretty)?)?;
+            } else {
+                write_stdout_line(&format!("Cache AST limpo ({removed} arquivo(s) removido(s))."))?;
             }
             Ok(())
         }

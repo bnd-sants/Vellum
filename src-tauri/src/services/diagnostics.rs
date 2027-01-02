@@ -270,13 +270,16 @@ pub fn generate_ai_agent_guide(diag: &EnvironmentDiagnostics) -> String {
         ));
     }
 
-    out.push_str("\n### Vellum Structured CLI Helpers (`vellum-cli`, compact JSON)\n");
-    out.push_str("- `vellum-cli map [path] --json` — compact `.gitignore`-aware repository tree and extension stats\n");
-    out.push_str("- `vellum-cli search <regex> [path] --json` — fast `.gitignore`-aware search (never hangs on stdin; if calling `rg` directly on Windows, always pass `.`)\n");
-    out.push_str("- `vellum-cli outline <file> --json` — extract functions, structs, components, and handlers with 1-indexed line numbers\n");
-    out.push_str("- `vellum-cli slice <file> <start>:<end> --json` — read only the targeted lines pointed by `outline`/`search`\n");
-    out.push_str("- `vellum-cli doctor --json` / `vellum-cli tools --json` — inspect Windows PATH, AI binaries, and installed versions\n");
-    out.push_str("- `vellum-cli mcp` — native MCP stdio server exposing `map_repo`, `search_code`, `read_outline`, `read_slice`, `env_health`, and `list_tools` (zero background daemon)\n");
+    out.push_str("\n### Vellum AST Code Intelligence (`vellum-cli` / 10 MCP tools)\n");
+    out.push_str("- `vellum-cli smart-map [path] --max-tokens 1500 --json` — Personalized PageRank architectural RepoMap (incremental AST cache)\n");
+    out.push_str("- `vellum-cli map [path] --json` — compact nested-`.gitignore`-aware directory tree\n");
+    out.push_str("- `vellum-cli refs <symbol> [path] --json` — cross-file definitions, imports, and call sites\n");
+    out.push_str("- `vellum-cli search <regex> [path] --json` — fast `.gitignore`-aware regex search (never hangs on stdin)\n");
+    out.push_str("- `vellum-cli outline <file> --json` — native `tree-sitter` AST symbols with `start_line..end_line` and parent class/impl\n");
+    out.push_str("- `vellum-cli symbol <file> <Class.method> --json` — read ONLY the exact body of a named symbol\n");
+    out.push_str("- `vellum-cli compress <file> --json` — AST skeleton preserving imports/types/signatures while eliding long bodies\n");
+    out.push_str("- `vellum-cli slice <file> <start>:<end> --json` — read targeted lines\n");
+    out.push_str("- `vellum-cli mcp` — native MCP stdio server exposing all 10 tools (`smart_map`, `map_repo`, `find_references`, `search_code`, `read_outline`, `read_symbol`, `read_compressed`, `read_slice`, `env_health`, `list_tools`)\n");
 
     out
 }

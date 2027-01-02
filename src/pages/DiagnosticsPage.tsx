@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Eraser,
   FolderOpen,
   Gauge,
   Loader2,
@@ -15,7 +16,12 @@ import {
   XCircle,
 } from "lucide-react";
 import { formatError, tauriApi } from "../lib/tauri";
-import type { BootTimingReport, EnvironmentDiagnostics } from "../lib/types";
+import { formatBytes } from "../lib/themeUtils";
+import type {
+  AstCacheStats,
+  BootTimingReport,
+  EnvironmentDiagnostics,
+} from "../lib/types";
 
 interface DiagnosticsPageProps {
   onToast: (
@@ -59,6 +65,8 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
   const [copiedCliCmd, setCopiedCliCmd] = useState<string | null>(null);
   const [cliPath, setCliPath] = useState<string>("vellum-cli.exe");
   const [copiedMcpConfig, setCopiedMcpConfig] = useState(false);
+  const [astCache, setAstCache] = useState<AstCacheStats | null>(null);
+  const [clearingAstCache, setClearingAstCache] = useState(false);
 
   const runScan = useCallback(async () => {
     setLoading(true);
@@ -72,15 +80,25 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
     }
   }, [onToast]);
 
+  const refreshAstCache = useCallback(async () => {
+    try {
+      const stats = await tauriApi.getAstCacheStats();
+      setAstCache(stats);
+    } catch {
+      // ignore non-critical cache stats lookup
+    }
+  }, []);
+
   useEffect(() => {
     void runScan();
+    void refreshAstCache();
     void tauriApi
       .getCliExecutablePath()
       .then((p) => {
         if (p) setCliPath(p);
       })
       .catch(() => {});
-  }, [runScan]);
+  }, [runScan, refreshAstCache]);
 
   const handleOpenBackups = async () => {
     if (!data?.backups_dir) return;
@@ -170,10 +188,27 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
       onToast(
         "success",
         "Configuração MCP copiada",
-        "Cole em Antigravity, Cursor, Claude Code ou VS Code para conectar as 6 tools do Vellum.",
+        "Cole em Antigravity, Cursor, Claude Code ou VS Code para conectar as 10 tools AST do Vellum.",
       );
     } catch {
       onToast("error", "Não foi possível copiar a configuração MCP");
+    }
+  };
+
+  const handleClearAstCache = async () => {
+    setClearingAstCache(true);
+    try {
+      const removed = await tauriApi.clearAstCache();
+      await refreshAstCache();
+      onToast(
+        "success",
+        "Cache AST limpo",
+        `${removed} índice(s) de workspace removido(s).`,
+      );
+    } catch (err) {
+      onToast("error", "Falha ao limpar cache AST", formatError(err));
+    } finally {
+      setClearingAstCache(false);
     }
   };
 
@@ -412,28 +447,28 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 {[
                   {
-                    cmd: "vellum-cli map . --json",
-                    desc: "Mapa compacto do repo respeitando .gitignore",
+                    cmd: "vellum-cli smart-map . --max-tokens 1500 --json",
+                    desc: "Mapa arquitetural com Personalized PageRank + cache AST",
                   },
                   {
-                    cmd: "vellum-cli search atomic_write_utf8 . --json",
-                    desc: "Busca recursiva rápida (sem travar em stdin)",
+                    cmd: "vellum-cli refs atomic_write_utf8 . --json",
+                    desc: "Referências entre arquivos (definições, imports e usos)",
+                  },
+                  {
+                    cmd: "vellum-cli symbol src/App.tsx handleApplyTheme --json",
+                    desc: "Lê somente o corpo exato de um símbolo pelo nome",
+                  },
+                  {
+                    cmd: "vellum-cli compress src/App.tsx --json",
+                    desc: "Esqueleto AST sem corpos longos (-80% tokens)",
+                  },
+                  {
+                    cmd: "vellum-cli map . --json",
+                    desc: "Árvore compacta respeitando .gitignore aninhados",
                   },
                   {
                     cmd: "vellum-cli outline src/pages/ToolsPage.tsx --json",
-                    desc: "Símbolos e handlers com linha exata (economiza até 98% tokens)",
-                  },
-                  {
-                    cmd: "vellum-cli slice src-tauri/src/services/cli.rs 1:60",
-                    desc: "Lê apenas o trecho exato apontado pelo outline",
-                  },
-                  {
-                    cmd: "vellum-cli doctor --json",
-                    desc: "Diagnóstico completo, PATH e binários AI-Ready",
-                  },
-                  {
-                    cmd: "vellum-cli tools --json",
-                    desc: "Catálogo, versões instaladas e kit IA",
+                    desc: "Símbolos tree-sitter com start_line..end_line",
                   },
                 ].map((item) => (
                   <button
@@ -461,38 +496,68 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
               </div>
             </div>
 
-            {/* Nível 3: Servidor MCP nativo (stdio) */}
+            {/* Nível 3: Servidor MCP nativo (stdio) + Motor AST */}
             <div className="pt-3 border-t border-border/70 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-2 text-[12.5px] font-semibold text-text">
                     <Bot className="w-3.5 h-3.5 text-accent" />
-                    <span>Servidor MCP Nativo (Nível 3 — JSON-RPC 2.0 via stdio)</span>
+                    <span>Servidor MCP Nativo — Motor AST Tree-sitter (10 tools via stdio)</span>
                   </div>
                   <p className="text-[11.5px] text-muted mt-0.5">
                     Conecta diretamente em <strong>Antigravity</strong>, <strong>Cursor</strong>,{" "}
-                    <strong>Claude Code</strong> ou <strong>VS Code</strong> (inicia sob demanda e encerra com a sessão — zero processo em segundo plano).
+                    <strong>Claude Code</strong> ou <strong>VS Code</strong> (zero processo em segundo plano).
+                    {astCache && (
+                      <>
+                        {" "}Cache AST:{" "}
+                        <strong className="text-text font-mono">
+                          {astCache.workspace_files} workspace(s) · {formatBytes(astCache.total_bytes)}
+                        </strong>
+                      </>
+                    )}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyMcpConfig()}
-                  className="v-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] shrink-0"
-                >
-                  {copiedMcpConfig ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {astCache && astCache.workspace_files > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleClearAstCache()}
+                      disabled={clearingAstCache}
+                      className="v-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[12px]"
+                      title="Remover arquivos de índice AST em ~/.config/vellum/cache/ast-index"
+                    >
+                      {clearingAstCache ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Eraser className="w-3.5 h-3.5 text-muted" />
+                      )}
+                      <span>Limpar cache AST</span>
+                    </button>
                   )}
-                  <span>{copiedMcpConfig ? "Copiado" : "Copiar config MCP"}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyMcpConfig()}
+                    className="v-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                  >
+                    {copiedMcpConfig ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedMcpConfig ? "Copiado" : "Copiar config MCP"}</span>
+                  </button>
+                </div>
               </div>
 
               <div className="flex flex-wrap gap-1.5">
                 {[
+                  "smart_map",
                   "map_repo",
+                  "find_references",
                   "search_code",
                   "read_outline",
+                  "read_symbol",
+                  "read_compressed",
                   "read_slice",
                   "env_health",
                   "list_tools",
