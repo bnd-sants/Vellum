@@ -259,6 +259,7 @@ export interface EnvironmentDiagnostics {
   ai_ready_binaries: string[];
   ai_missing_binaries: string[];
   utf8_output_ready: boolean;
+  console_encoding?: string;
 }
 
 export type AppRoute =
