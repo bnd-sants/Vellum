@@ -260,11 +260,12 @@ pub fn generate_ai_agent_guide(diag: &EnvironmentDiagnostics) -> String {
         ));
     }
 
-    out.push_str("\n### Vellum Structured CLI Helpers (JSON)\n");
-    out.push_str("- `vellum doctor --json` — inspect Windows environment, PATH, and AI-ready binaries\n");
-    out.push_str("- `vellum tools --json` — list installed CLI versions and catalog status\n");
-    out.push_str("- `vellum map [path] --json` — compact `.gitignore`-aware repository tree and language stats\n");
-    out.push_str("- `vellum outline <file> --json` — extract function/struct/class signatures with exact line numbers before reading full files\n");
+    out.push_str("\n### Vellum Structured CLI Helpers (`vellum-cli`, compact JSON)\n");
+    out.push_str("- `vellum-cli map [path] --json` — compact `.gitignore`-aware repository tree and extension stats\n");
+    out.push_str("- `vellum-cli search <regex> [path] --json` — fast `.gitignore`-aware search (never hangs on stdin; if calling `rg` directly on Windows, always pass `.`)\n");
+    out.push_str("- `vellum-cli outline <file> --json` — extract functions, structs, components, and handlers with 1-indexed line numbers\n");
+    out.push_str("- `vellum-cli slice <file> <start>:<end> --json` — read only the targeted lines pointed by `outline`/`search`\n");
+    out.push_str("- `vellum-cli doctor --json` / `vellum-cli tools --json` — inspect Windows PATH, AI binaries, and installed versions\n");
 
     out
 }
@@ -546,7 +547,7 @@ mod tests {
         assert!(guide.contains("rg <pattern>"));
         assert!(guide.contains("fd <pattern>"));
         assert!(guide.contains("jq '<filter>'"));
-        assert!(guide.contains("vellum outline <file> --json"));
+        assert!(guide.contains("vellum-cli outline <file> --json"));
         assert!(guide.contains("Not currently in `PATH`"));
     }
 }

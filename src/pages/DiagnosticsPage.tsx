@@ -376,20 +376,28 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 {[
                   {
-                    cmd: "vellum.exe doctor --json",
-                    desc: "Diagnóstico completo, PATH e binários AI-Ready",
-                  },
-                  {
-                    cmd: "vellum.exe tools --json",
-                    desc: "Catálogo, versões instaladas e kit IA",
-                  },
-                  {
-                    cmd: "vellum.exe map . --json",
+                    cmd: "vellum-cli map . --json",
                     desc: "Mapa compacto do repo respeitando .gitignore",
                   },
                   {
-                    cmd: "vellum.exe outline src/App.tsx --json",
-                    desc: "Símbolos e números de linha sem ler o arquivo todo",
+                    cmd: "vellum-cli search atomic_write_utf8 . --json",
+                    desc: "Busca recursiva rápida (sem travar em stdin)",
+                  },
+                  {
+                    cmd: "vellum-cli outline src/pages/ToolsPage.tsx --json",
+                    desc: "Símbolos e handlers com linha exata (economiza até 98% tokens)",
+                  },
+                  {
+                    cmd: "vellum-cli slice src-tauri/src/services/cli.rs 1:60",
+                    desc: "Lê apenas o trecho exato apontado pelo outline",
+                  },
+                  {
+                    cmd: "vellum-cli doctor --json",
+                    desc: "Diagnóstico completo, PATH e binários AI-Ready",
+                  },
+                  {
+                    cmd: "vellum-cli tools --json",
+                    desc: "Catálogo, versões instaladas e kit IA",
                   },
                 ].map((item) => (
                   <button
