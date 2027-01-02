@@ -10,6 +10,11 @@ use crate::services::config_store;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Core binaries expected by AI coding agents in non-interactive Windows shells (`pwsh -NoProfile`).
+pub const AI_AGENT_BINARIES: &[&str] = &[
+    "rg", "fd", "jq", "yq", "sg", "tokei", "eza", "bat", "delta", "git", "gh",
+];
+
 /// Single environment check item displayed in the Diagnostics panel.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DiagnosticCheck {
@@ -31,6 +36,9 @@ pub struct EnvironmentDiagnostics {
     pub pwsh_version: Option<String>,
     pub installed_ps_modules: Vec<String>,
     pub backups_dir: String,
+    pub ai_ready_binaries: Vec<String>,
+    pub ai_missing_binaries: Vec<String>,
+    pub utf8_output_ready: bool,
 }
 
 fn expand_windows_env_vars(raw: &str) -> String {
@@ -87,30 +95,54 @@ fn path_contains_dir(raw_path: &str, target: &str) -> bool {
     })
 }
 
+fn partition_ai_binaries(found: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut ready = Vec::new();
+    let mut missing = Vec::new();
+    for &bin in AI_AGENT_BINARIES {
+        if found.iter().any(|f| f.eq_ignore_ascii_case(bin)) {
+            ready.push(bin.to_string());
+        } else {
+            missing.push(bin.to_string());
+        }
+    }
+    (ready, missing)
+}
+
 struct ProbedEnv {
     pwsh_version: Option<String>,
     installed_ps_modules: Vec<String>,
     live_user_path: Option<String>,
     live_machine_path: Option<String>,
+    found_ai_bins: Vec<String>,
+    utf8_output_ready: bool,
 }
 
-/// Probes `pwsh` version, recommended modules, and the **live** User/Machine PATH directly
-/// from the Windows Registry so clicking "Verificar novamente" always reflects recent edits
-/// without needing to restart Vellum.
+/// Probes `pwsh` version, recommended modules, live User/Machine PATH from the Windows Registry,
+/// and non-interactive AI binary availability (`pwsh -NoProfile`) in a single fast call.
 fn probe_pwsh_and_live_path() -> ProbedEnv {
-    let mut cmd = Command::new("pwsh");
-    cmd.args([
-        "-NoProfile",
-        "-Command",
+    let ai_list = AI_AGENT_BINARIES
+        .iter()
+        .map(|b| format!("'{b}'"))
+        .collect::<Vec<_>>()
+        .join(",");
+
+    let script = format!(
         "$v = $PSVersionTable.PSVersion.ToString(); \
          $m = (Get-Module -ListAvailable PSReadLine, CompletionPredictor, Terminal-Icons, PSFzf | Select-Object -ExpandProperty Name -Unique) -join ','; \
          $u = [Environment]::GetEnvironmentVariable('Path', 'User'); \
          $s = [Environment]::GetEnvironmentVariable('Path', 'Machine'); \
+         $aiFound = @({ai_list}) | Where-Object {{ $null -ne (Get-Command $_ -ErrorAction SilentlyContinue) }}; \
+         $enc = [Console]::OutputEncoding.WebName; \
          Write-Output \"VER=$v\"; \
          Write-Output \"MODS=$m\"; \
          Write-Output \"USER_PATH=$u\"; \
-         Write-Output \"MACHINE_PATH=$s\"",
-    ]);
+         Write-Output \"MACHINE_PATH=$s\"; \
+         Write-Output (\"AI_BINS=\" + ($aiFound -join ',')); \
+         Write-Output \"UTF8=$enc\""
+    );
+
+    let mut cmd = Command::new("pwsh");
+    cmd.args(["-NoProfile", "-Command", &script]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -123,6 +155,8 @@ fn probe_pwsh_and_live_path() -> ProbedEnv {
             installed_ps_modules: Vec::new(),
             live_user_path: None,
             live_machine_path: None,
+            found_ai_bins: Vec::new(),
+            utf8_output_ready: false,
         };
     };
     if !output.status.success() {
@@ -131,6 +165,8 @@ fn probe_pwsh_and_live_path() -> ProbedEnv {
             installed_ps_modules: Vec::new(),
             live_user_path: None,
             live_machine_path: None,
+            found_ai_bins: Vec::new(),
+            utf8_output_ready: false,
         };
     }
 
@@ -139,6 +175,8 @@ fn probe_pwsh_and_live_path() -> ProbedEnv {
     let mut installed_ps_modules = Vec::new();
     let mut live_user_path = None;
     let mut live_machine_path = None;
+    let mut found_ai_bins = Vec::new();
+    let mut utf8_output_ready = false;
 
     for line in stdout.lines() {
         if let Some(v) = line.strip_prefix("VER=") {
@@ -157,6 +195,15 @@ fn probe_pwsh_and_live_path() -> ProbedEnv {
             live_user_path = Some(u.to_string());
         } else if let Some(s) = line.strip_prefix("MACHINE_PATH=") {
             live_machine_path = Some(s.to_string());
+        } else if let Some(bins) = line.strip_prefix("AI_BINS=") {
+            found_ai_bins = bins
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .collect();
+        } else if let Some(enc) = line.strip_prefix("UTF8=") {
+            utf8_output_ready = enc.trim().to_ascii_lowercase().contains("utf-8");
         }
     }
 
@@ -165,10 +212,66 @@ fn probe_pwsh_and_live_path() -> ProbedEnv {
         installed_ps_modules,
         live_user_path,
         live_machine_path,
+        found_ai_bins,
+        utf8_output_ready,
     }
 }
 
-/// Runs a non-destructive diagnostic scan of live PATH, Scoop shims, PowerShell 7, modules, and profile files.
+/// Generates a concise, ready-to-paste `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` snippet
+/// documenting the fast CLIs verified live in non-interactive Windows `PATH` plus Vellum CLI commands.
+pub fn generate_ai_agent_guide(diag: &EnvironmentDiagnostics) -> String {
+    let mut out = String::new();
+    out.push_str("## Windows CLI Toolchain (managed by Vellum)\n\n");
+    out.push_str("Use these fast native binaries available in non-interactive `PATH` instead of slower PowerShell defaults (`Get-ChildItem`, `Select-String`, `Get-Content`):\n\n");
+
+    let descriptions: &[(&str, &str)] = &[
+        ("rg", "`rg <pattern> [path]` — fast recursive code/regex search respecting `.gitignore`"),
+        ("fd", "`fd <pattern> [path]` — fast file discovery respecting `.gitignore`"),
+        ("sg", "`sg --pattern '<ast>' [path]` — structural AST code search via `ast-grep`"),
+        ("jq", "`jq '<filter>' <file>` — extract JSON fields without reading huge payloads"),
+        ("yq", "`yq '<filter>' <file>` — extract YAML/TOML/XML fields cleanly"),
+        ("tokei", "`tokei [path]` — instant codebase language & line-count overview"),
+        ("eza", "`eza --tree --level=2` — compact directory tree overview"),
+        ("bat", "`bat -n -r <start>:<end> <file>` — numbered slice inspection"),
+        ("delta", "`git diff` — syntax-highlighted diffs via `delta`"),
+        ("git", "`git` — version control"),
+        ("gh", "`gh` — GitHub PRs, issues, CI runs, and releases"),
+    ];
+
+    let mut any_listed = false;
+    for &(bin, desc) in descriptions {
+        if diag
+            .ai_ready_binaries
+            .iter()
+            .any(|b| b.eq_ignore_ascii_case(bin))
+        {
+            out.push_str(&format!("- {desc}\n"));
+            any_listed = true;
+        }
+    }
+    if !any_listed {
+        out.push_str("- *(Nenhum binário do Kit IA detectado ainda no PATH — instale pela aba Ferramentas no Vellum.)*\n");
+    }
+
+    if !diag.ai_missing_binaries.is_empty() {
+        out.push_str(&format!(
+            "\nNot currently in `PATH`: `{}`.\n",
+            diag.ai_missing_binaries.join("`, `")
+        ));
+    }
+
+    out.push_str("\n### Vellum Structured CLI Helpers (`vellum-cli`, compact JSON)\n");
+    out.push_str("- `vellum-cli map [path] --json` — compact `.gitignore`-aware repository tree and extension stats\n");
+    out.push_str("- `vellum-cli search <regex> [path] --json` — fast `.gitignore`-aware search (never hangs on stdin; if calling `rg` directly on Windows, always pass `.`)\n");
+    out.push_str("- `vellum-cli outline <file> --json` — extract functions, structs, components, and handlers with 1-indexed line numbers\n");
+    out.push_str("- `vellum-cli slice <file> <start>:<end> --json` — read only the targeted lines pointed by `outline`/`search`\n");
+    out.push_str("- `vellum-cli doctor --json` / `vellum-cli tools --json` — inspect Windows PATH, AI binaries, and installed versions\n");
+
+    out
+}
+
+/// Runs a non-destructive diagnostic scan of live PATH, Scoop shims, PowerShell 7, modules,
+/// non-interactive AI binary availability, and profile files.
 pub fn run_diagnostics(cfg: &VellumConfig) -> AppResult<EnvironmentDiagnostics> {
     let probed = probe_pwsh_and_live_path();
 
@@ -200,6 +303,8 @@ pub fn run_diagnostics(cfg: &VellumConfig) -> AppResult<EnvironmentDiagnostics> 
         }
     }
 
+    let (ai_ready_binaries, ai_missing_binaries) = partition_ai_binaries(&probed.found_ai_bins);
+
     let scoop_shims = dirs::home_dir()
         .map(|h| h.join("scoop").join("shims"))
         .unwrap_or_default();
@@ -228,6 +333,34 @@ pub fn run_diagnostics(cfg: &VellumConfig) -> AppResult<EnvironmentDiagnostics> 
             detail: "Executável pwsh não encontrado no PATH.".to_string(),
         });
     }
+
+    let core_ai_missing: Vec<&str> = ["rg", "fd", "jq"]
+        .into_iter()
+        .filter(|b| !ai_ready_binaries.iter().any(|r| r.eq_ignore_ascii_case(b)))
+        .collect();
+    checks.push(DiagnosticCheck {
+        id: "ai-ready".to_string(),
+        label: "Pronto para Agentes de IA (pwsh -NoProfile)".to_string(),
+        status: if core_ai_missing.is_empty() {
+            "ok".to_string()
+        } else {
+            "warning".to_string()
+        },
+        detail: if ai_missing_binaries.is_empty() {
+            format!(
+                "Todos os {} binários do Kit IA respondem fora do perfil (UTF-8: {}).",
+                ai_ready_binaries.len(),
+                if probed.utf8_output_ready { "sim" } else { "padrão" }
+            )
+        } else {
+            format!(
+                "{}/{} binários prontos no PATH não-interativo. Opcionais ausentes: {}.",
+                ai_ready_binaries.len(),
+                AI_AGENT_BINARIES.len(),
+                ai_missing_binaries.join(", ")
+            )
+        },
+    });
 
     checks.push(DiagnosticCheck {
         id: "scoop-shims".to_string(),
@@ -349,6 +482,9 @@ pub fn run_diagnostics(cfg: &VellumConfig) -> AppResult<EnvironmentDiagnostics> 
         pwsh_version: probed.pwsh_version,
         installed_ps_modules: probed.installed_ps_modules,
         backups_dir: backups_dir_str,
+        ai_ready_binaries,
+        ai_missing_binaries,
+        utf8_output_ready: probed.utf8_output_ready,
     })
 }
 
@@ -382,5 +518,36 @@ mod tests {
             expand_windows_env_vars("%__VELLUM_UNSET_VAR__%\\bin"),
             "%__VELLUM_UNSET_VAR__%\\bin"
         );
+    }
+
+    #[test]
+    fn partitions_ai_binaries_and_generates_guide() {
+        let found = vec!["rg".to_string(), "fd".to_string(), "JQ".to_string()];
+        let (ready, missing) = partition_ai_binaries(&found);
+        assert_eq!(ready, vec!["rg", "fd", "jq"]);
+        assert!(missing.contains(&"sg".to_string()));
+        assert!(missing.contains(&"yq".to_string()));
+
+        let diag = EnvironmentDiagnostics {
+            checks: vec![],
+            orphaned_path_entries: vec![],
+            orphaned_user_entries: vec![],
+            orphaned_machine_entries: vec![],
+            scoop_shims_dir: String::new(),
+            scoop_shims_in_path: true,
+            pwsh_version: Some("7.7.1".to_string()),
+            installed_ps_modules: vec![],
+            backups_dir: String::new(),
+            ai_ready_binaries: ready,
+            ai_missing_binaries: missing,
+            utf8_output_ready: true,
+        };
+
+        let guide = generate_ai_agent_guide(&diag);
+        assert!(guide.contains("rg <pattern>"));
+        assert!(guide.contains("fd <pattern>"));
+        assert!(guide.contains("jq '<filter>'"));
+        assert!(guide.contains("vellum-cli outline <file> --json"));
+        assert!(guide.contains("Not currently in `PATH`"));
     }
 }

@@ -3,6 +3,7 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import {
   Activity,
   AlertTriangle,
+  Bot,
   Check,
   CheckCircle2,
   Copy,
@@ -10,6 +11,7 @@ import {
   Gauge,
   Loader2,
   RefreshCw,
+  Terminal,
   XCircle,
 } from "lucide-react";
 import { formatError, tauriApi } from "../lib/tauri";
@@ -51,6 +53,11 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
   const [bootReport, setBootReport] = useState<BootTimingReport | null>(null);
   const [measuringBoot, setMeasuringBoot] = useState(false);
 
+  const [aiGuide, setAiGuide] = useState<string | null>(null);
+  const [loadingGuide, setLoadingGuide] = useState(false);
+  const [copiedGuide, setCopiedGuide] = useState(false);
+  const [copiedCliCmd, setCopiedCliCmd] = useState<string | null>(null);
+
   const runScan = useCallback(async () => {
     setLoading(true);
     try {
@@ -85,6 +92,52 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
       onToast("error", "Falha ao medir tempo de abertura", formatError(err));
     } finally {
       setMeasuringBoot(false);
+    }
+  };
+
+  const handleCopyAiGuide = async () => {
+    setLoadingGuide(true);
+    try {
+      const snippet = aiGuide ?? (await tauriApi.getAiAgentGuide());
+      setAiGuide(snippet);
+      await navigator.clipboard.writeText(snippet);
+      setCopiedGuide(true);
+      window.setTimeout(() => setCopiedGuide(false), 1800);
+      onToast(
+        "success",
+        "Snippet AGENTS.md / CLAUDE.md copiado",
+        "Cole no arquivo de instruções do seu projeto para ensinar a IA a usar suas CLIs rápidas.",
+      );
+    } catch (err) {
+      onToast("error", "Falha ao gerar guia de IA", formatError(err));
+    } finally {
+      setLoadingGuide(false);
+    }
+  };
+
+  const handleToggleGuidePreview = async () => {
+    if (aiGuide) {
+      setAiGuide(null);
+      return;
+    }
+    setLoadingGuide(true);
+    try {
+      const snippet = await tauriApi.getAiAgentGuide();
+      setAiGuide(snippet);
+    } catch (err) {
+      onToast("error", "Falha ao gerar guia de IA", formatError(err));
+    } finally {
+      setLoadingGuide(false);
+    }
+  };
+
+  const handleCopyCli = async (cmd: string) => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedCliCmd(cmd);
+      window.setTimeout(() => setCopiedCliCmd(null), 1500);
+    } catch {
+      onToast("error", "Não foi possível copiar o comando");
     }
   };
 
@@ -245,6 +298,132 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
                 </div>
               </div>
             )}
+          </section>
+
+          <section className="v-card p-4 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-[14.5px] font-semibold text-text flex items-center gap-2">
+                  <Bot className="w-4 h-4 text-accent" />
+                  <span>Pronto para Agentes de IA (pwsh -NoProfile)</span>
+                </h3>
+                <p className="text-[12px] text-muted mt-0.5">
+                  Valida quais binários rápidos respondem em shells não-interativos (onde agentes de código rodam) e gera instruções prontas para{" "}
+                  <code className="font-mono text-[11px] text-accent-2">AGENTS.md</code> /{" "}
+                  <code className="font-mono text-[11px] text-accent-2">CLAUDE.md</code>.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleGuidePreview()}
+                  disabled={loadingGuide}
+                  className="v-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                >
+                  <span>{aiGuide ? "Ocultar preview" : "Ver snippet"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyAiGuide()}
+                  disabled={loadingGuide}
+                  className="v-btn-primary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                >
+                  {loadingGuide ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : copiedGuide ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedGuide ? "Copiado" : "Copiar AGENTS.md"}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {data.ai_ready_binaries.map((bin) => (
+                <span
+                  key={`ok-${bin}`}
+                  className="v-tint-success border rounded-full px-2.5 py-0.5 font-mono text-[11.5px] inline-flex items-center gap-1"
+                >
+                  <CheckCircle2 className="w-3 h-3" />
+                  {bin}
+                </span>
+              ))}
+              {data.ai_missing_binaries.map((bin) => (
+                <span
+                  key={`miss-${bin}`}
+                  className="rounded-full px-2.5 py-0.5 font-mono text-[11.5px] bg-canvas border border-border text-muted inline-flex items-center gap-1"
+                  title="Ausente no PATH não-interativo"
+                >
+                  {bin}
+                </span>
+              ))}
+            </div>
+
+            {aiGuide && (
+              <pre className="rounded-xl bg-canvas border border-border p-3 font-mono text-[11.5px] text-text overflow-x-auto leading-relaxed whitespace-pre-wrap">
+                {aiGuide}
+              </pre>
+            )}
+
+            {/* Nível 2: Comandos CLI estruturados para agentes */}
+            <div className="pt-3 border-t border-border/70 space-y-2">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-text">
+                <Terminal className="w-3.5 h-3.5 text-accent-2" />
+                <span>Modo CLI Estruturado (Nível 2 — saída JSON para IAs)</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {[
+                  {
+                    cmd: "vellum-cli map . --json",
+                    desc: "Mapa compacto do repo respeitando .gitignore",
+                  },
+                  {
+                    cmd: "vellum-cli search atomic_write_utf8 . --json",
+                    desc: "Busca recursiva rápida (sem travar em stdin)",
+                  },
+                  {
+                    cmd: "vellum-cli outline src/pages/ToolsPage.tsx --json",
+                    desc: "Símbolos e handlers com linha exata (economiza até 98% tokens)",
+                  },
+                  {
+                    cmd: "vellum-cli slice src-tauri/src/services/cli.rs 1:60",
+                    desc: "Lê apenas o trecho exato apontado pelo outline",
+                  },
+                  {
+                    cmd: "vellum-cli doctor --json",
+                    desc: "Diagnóstico completo, PATH e binários AI-Ready",
+                  },
+                  {
+                    cmd: "vellum-cli tools --json",
+                    desc: "Catálogo, versões instaladas e kit IA",
+                  },
+                ].map((item) => (
+                  <button
+                    key={item.cmd}
+                    type="button"
+                    onClick={() => void handleCopyCli(item.cmd)}
+                    className="rounded-xl bg-canvas border border-border/80 hover:border-accent/60 px-3 py-2 text-left transition-colors flex items-center justify-between gap-2"
+                    title="Clique para copiar comando"
+                  >
+                    <div className="min-w-0">
+                      <code className="font-mono text-[11.5px] text-accent-2 block truncate">
+                        {item.cmd}
+                      </code>
+                      <span className="text-[11px] text-muted block truncate">
+                        {item.desc}
+                      </span>
+                    </div>
+                    {copiedCliCmd === item.cmd ? (
+                      <Check className="w-3.5 h-3.5 text-success shrink-0" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 text-muted shrink-0" />
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
           </section>
 
           <section className="v-card p-4 space-y-3">

@@ -6,7 +6,9 @@ use tauri::State;
 
 use crate::error::AppResult;
 use crate::services::config_store;
-use crate::services::diagnostics::{run_diagnostics, EnvironmentDiagnostics};
+use crate::services::diagnostics::{
+    generate_ai_agent_guide, run_diagnostics, EnvironmentDiagnostics,
+};
 use crate::AppState;
 
 #[cfg(windows)]
@@ -77,4 +79,18 @@ pub async fn get_diagnostics(state: State<'_, AppState>) -> AppResult<Environmen
 #[tauri::command]
 pub fn get_backups_dir() -> AppResult<String> {
     Ok(config_store::backups_dir()?.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn get_ai_agent_guide(state: State<'_, AppState>) -> AppResult<String> {
+    let cfg = {
+        let _guard = state.config_lock.lock().await;
+        config_store::load_config()?
+    };
+    tokio::task::spawn_blocking(move || {
+        let diag = run_diagnostics(&cfg)?;
+        Ok(generate_ai_agent_guide(&diag))
+    })
+    .await
+    .map_err(|e| crate::error::AppError::Other(format!("Falha ao gerar guia de IA: {e}")))?
 }

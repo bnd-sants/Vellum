@@ -11,6 +11,8 @@ pub struct ToolSpec {
     pub scoop_bucket: String,
     pub github_repo: String,
     pub managed_by_default: bool,
+    #[serde(default)]
+    pub ai_recommended: bool,
     pub homepage: String,
 }
 
@@ -25,8 +27,9 @@ pub struct ExternalToolInfo {
     pub read_only: bool,
 }
 
-/// Returns the catalog of 12 CLI tools installed via Scoop on the user's machine,
-/// including verified Scoop buckets, binary names, homepages, and GitHub repositories.
+/// Returns the catalog of CLI tools managed by Vellum:
+/// 12 essential tools (`managed_by_default: true`) plus optional AI/Dev extras
+/// (`managed_by_default: false`) compatible with both Scoop and GitHub Releases.
 pub fn default_catalog() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
@@ -38,6 +41,7 @@ pub fn default_catalog() -> Vec<ToolSpec> {
             scoop_bucket: "main".to_string(),
             github_repo: "sharkdp/bat".to_string(),
             managed_by_default: true,
+            ai_recommended: true,
             homepage: "https://github.com/sharkdp/bat".to_string(),
         },
         ToolSpec {
@@ -49,6 +53,7 @@ pub fn default_catalog() -> Vec<ToolSpec> {
             scoop_bucket: "main".to_string(),
             github_repo: "ClementTsang/bottom".to_string(),
             managed_by_default: true,
+            ai_recommended: false,
             homepage: "https://clementtsang.github.io/bottom/".to_string(),
         },
         ToolSpec {
@@ -60,6 +65,7 @@ pub fn default_catalog() -> Vec<ToolSpec> {
             scoop_bucket: "main".to_string(),
             github_repo: "dandavison/delta".to_string(),
             managed_by_default: true,
+            ai_recommended: true,
             homepage: "https://dandavison.github.io/delta/".to_string(),
         },
         ToolSpec {
@@ -71,6 +77,7 @@ pub fn default_catalog() -> Vec<ToolSpec> {
             scoop_bucket: "main".to_string(),
             github_repo: "eza-community/eza".to_string(),
             managed_by_default: true,
+            ai_recommended: true,
             homepage: "https://eza.rocks".to_string(),
         },
         ToolSpec {
@@ -82,6 +89,7 @@ pub fn default_catalog() -> Vec<ToolSpec> {
             scoop_bucket: "main".to_string(),
             github_repo: "sharkdp/fd".to_string(),
             managed_by_default: true,
+            ai_recommended: true,
             homepage: "https://github.com/sharkdp/fd".to_string(),
         },
         ToolSpec {
@@ -93,6 +101,7 @@ pub fn default_catalog() -> Vec<ToolSpec> {
             scoop_bucket: "main".to_string(),
             github_repo: "junegunn/fzf".to_string(),
             managed_by_default: true,
+            ai_recommended: false,
             homepage: "https://junegunn.github.io/fzf/".to_string(),
         },
         ToolSpec {
@@ -104,6 +113,7 @@ pub fn default_catalog() -> Vec<ToolSpec> {
             scoop_bucket: "main".to_string(),
             github_repo: "jqlang/jq".to_string(),
             managed_by_default: true,
+            ai_recommended: true,
             homepage: "https://jqlang.github.io/jq/".to_string(),
         },
         ToolSpec {
@@ -115,6 +125,7 @@ pub fn default_catalog() -> Vec<ToolSpec> {
             scoop_bucket: "extras".to_string(),
             github_repo: "jesseduffield/lazygit".to_string(),
             managed_by_default: true,
+            ai_recommended: false,
             homepage: "https://github.com/jesseduffield/lazygit".to_string(),
         },
         ToolSpec {
@@ -126,6 +137,7 @@ pub fn default_catalog() -> Vec<ToolSpec> {
             scoop_bucket: "main".to_string(),
             github_repo: "BurntSushi/ripgrep".to_string(),
             managed_by_default: true,
+            ai_recommended: true,
             homepage: "https://github.com/BurntSushi/ripgrep".to_string(),
         },
         ToolSpec {
@@ -137,6 +149,7 @@ pub fn default_catalog() -> Vec<ToolSpec> {
             scoop_bucket: "main".to_string(),
             github_repo: "tealdeer-rs/tealdeer".to_string(),
             managed_by_default: true,
+            ai_recommended: false,
             homepage: "https://tealdeer-rs.github.io/tealdeer/".to_string(),
         },
         ToolSpec {
@@ -148,6 +161,7 @@ pub fn default_catalog() -> Vec<ToolSpec> {
             scoop_bucket: "main".to_string(),
             github_repo: "sxyazi/yazi".to_string(),
             managed_by_default: true,
+            ai_recommended: false,
             homepage: "https://yazi-rs.github.io".to_string(),
         },
         ToolSpec {
@@ -159,7 +173,45 @@ pub fn default_catalog() -> Vec<ToolSpec> {
             scoop_bucket: "main".to_string(),
             github_repo: "ajeetdsouza/zoxide".to_string(),
             managed_by_default: true,
+            ai_recommended: false,
             homepage: "https://github.com/ajeetdsouza/zoxide".to_string(),
+        },
+        // --- Extras opcionais do Kit AI-Ready ---
+        ToolSpec {
+            id: "yq".to_string(),
+            display_name: "yq".to_string(),
+            description: "Processador portátil de YAML, TOML e XML (irmão do jq para configs e CI).".to_string(),
+            category: "Arquivos".to_string(),
+            binary_name: "yq".to_string(),
+            scoop_bucket: "main".to_string(),
+            github_repo: "mikefarah/yq".to_string(),
+            managed_by_default: false,
+            ai_recommended: true,
+            homepage: "https://mikefarah.gitbook.io/yq/".to_string(),
+        },
+        ToolSpec {
+            id: "ast-grep".to_string(),
+            display_name: "ast-grep".to_string(),
+            description: "Busca e refatoração estrutural de código por AST (árvore sintática) para devs e IAs.".to_string(),
+            category: "Dev".to_string(),
+            binary_name: "sg".to_string(),
+            scoop_bucket: "main".to_string(),
+            github_repo: "ast-grep/ast-grep".to_string(),
+            managed_by_default: false,
+            ai_recommended: true,
+            homepage: "https://ast-grep.github.io".to_string(),
+        },
+        ToolSpec {
+            id: "tokei".to_string(),
+            display_name: "tokei".to_string(),
+            description: "Estatísticas ultrarrápidas de código por linguagem respeitando o .gitignore.".to_string(),
+            category: "Dev".to_string(),
+            binary_name: "tokei".to_string(),
+            scoop_bucket: "main".to_string(),
+            github_repo: "XAMPPRocky/tokei".to_string(),
+            managed_by_default: false,
+            ai_recommended: true,
+            homepage: "https://github.com/XAMPPRocky/tokei".to_string(),
         },
     ]
 }
@@ -227,11 +279,21 @@ pub fn is_external_ignored(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
-    fn catalog_contains_twelve_unique_scoop_tools() {
+    fn catalog_contains_twelve_defaults_and_ai_extras() {
         let catalog = default_catalog();
-        assert_eq!(catalog.len(), 12);
+        assert_eq!(catalog.len(), 15);
+
+        let default_count = catalog.iter().filter(|t| t.managed_by_default).count();
+        assert_eq!(default_count, 12);
+
+        let ai_count = catalog.iter().filter(|t| t.ai_recommended).count();
+        assert_eq!(ai_count, 9);
+
+        let unique_ids: HashSet<&str> = catalog.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(unique_ids.len(), catalog.len());
 
         let lazygit = catalog
             .iter()
@@ -241,7 +303,6 @@ mod tests {
 
         for tool in &catalog {
             assert!(tool.github_repo.contains('/'), "invalid repo for {}", tool.id);
-            assert!(tool.managed_by_default);
             assert!(!tool.binary_name.is_empty());
         }
     }

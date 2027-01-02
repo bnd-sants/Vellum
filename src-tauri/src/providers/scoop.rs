@@ -838,6 +838,7 @@ mod tests {
             scoop_bucket: bucket.to_string(),
             github_repo: format!("owner/{id}"),
             managed_by_default: true,
+            ai_recommended: false,
             homepage: String::new(),
         }
     }
