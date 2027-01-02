@@ -1,6 +1,8 @@
+pub mod app_update;
 pub mod cli;
 pub mod code_intel;
 pub mod config_store;
+pub mod dev_runner;
 pub mod diagnostics;
 pub mod diff_util;
 pub mod fs_util;

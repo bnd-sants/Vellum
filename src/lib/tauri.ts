@@ -1,12 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ApplyReport,
+  AppUpdateReport,
   AstCacheStats,
   BootTimingReport,
+  ConfigHealthReport,
   EnvironmentDiagnostics,
   ExternalToolInfo,
   FileDiff,
   ImportSummary,
+  McpSetupStatus,
   OperationResult,
   ProfileInspection,
   ProviderInfo,
@@ -133,4 +136,10 @@ export const tauriApi = {
   getCliExecutablePath: () => call<string>("get_cli_executable_path"),
   getAstCacheStats: () => call<AstCacheStats>("get_ast_cache_stats"),
   clearAstCache: () => call<number>("clear_ast_cache"),
+  checkAppUpdate: (includePrereleases = true) =>
+    call<AppUpdateReport>("check_app_update", { includePrereleases }),
+  getConfigHealth: () => call<ConfigHealthReport>("get_config_health"),
+  getMcpSetupStatus: () => call<McpSetupStatus>("get_mcp_setup_status"),
+  installAntigravityMcpSetup: (installGlobalRule = true) =>
+    call<McpSetupStatus>("install_antigravity_mcp_setup", { installGlobalRule }),
 };

@@ -29,7 +29,8 @@ pub struct SmartMapReport {
     pub cache_hits: usize,
     pub reparsed_files: usize,
     pub map: String,
-    pub top_files: Vec<SmartMapFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_files: Option<Vec<SmartMapFile>>,
 }
 
 fn normalize_focus_path(raw: &str) -> String {
@@ -40,14 +41,18 @@ fn normalize_focus_path(raw: &str) -> String {
 }
 
 /// Builds an Aider-inspired architectural RepoMap using:
-/// 1. Incremental `tree-sitter` AST symbol + reference index (`mtime + size` cache),
+/// 1. Incremental `tree-sitter` AST symbol + reference index (`mtime + size` cache, excluding JSON/lockfiles),
 /// 2. Cross-file directed symbol-dependency graph,
 /// 3. Personalized PageRank (optionally biased toward `focus_files`), and
-/// 4. Strict token-budget packing (`max_tokens`) so the output stays compact and never spills to disk.
+/// 4. Strict token-budget packing (`max_tokens`).
+///
+/// `top_files` is omitted by default (`include_scores = false`) to avoid duplicating the payload
+/// and keep `smart_map` responses compact and inline inside MCP clients.
 pub fn smart_map(
     root: &Path,
     focus_files: &[String],
     max_tokens: Option<usize>,
+    include_scores: bool,
     extra_excludes: &[String],
 ) -> AppResult<SmartMapReport> {
     let budget = max_tokens
@@ -55,7 +60,12 @@ pub fn smart_map(
         .clamp(200, MAX_ALLOWED_TOKENS);
 
     let stats = load_or_update_workspace_index(root, extra_excludes)?;
-    let files: Vec<&IndexedFile> = stats.index.files.values().collect();
+    let files: Vec<&IndexedFile> = stats
+        .index
+        .files
+        .values()
+        .filter(|f| f.language != "json" && f.language != "css")
+        .collect();
     let n = files.len();
 
     if n == 0 {
@@ -68,7 +78,7 @@ pub fn smart_map(
             cache_hits: stats.cache_hits,
             reparsed_files: stats.reparsed_files,
             map: String::new(),
-            top_files: Vec::new(),
+            top_files: include_scores.then(Vec::new),
         });
     }
 
@@ -198,6 +208,7 @@ pub fn smart_map(
     // Pack highest-ranked files + key signatures strictly within `max_tokens` (~chars / 4).
     let max_chars = budget * 4;
     let mut map_buf = String::new();
+    let mut included_files = 0usize;
     let mut top_files = Vec::new();
 
     for idx in order {
@@ -207,7 +218,6 @@ pub fn smart_map(
         }
 
         let mut sym_lines = Vec::new();
-        // Prioritize exported symbols and top-level declarations first.
         let mut ranked_syms: Vec<_> = file.symbols.iter().collect();
         ranked_syms.sort_by(|a, b| {
             b.is_exported
@@ -216,7 +226,7 @@ pub fn smart_map(
                 .then_with(|| a.start_line.cmp(&b.start_line))
         });
 
-        let max_syms_per_file = if top_files.len() < 10 { 12 } else { 6 };
+        let max_syms_per_file = if included_files < 10 { 12 } else { 6 };
         let mut block = format!("{}:\n", file.rel_path);
         for sym in ranked_syms.into_iter().take(max_syms_per_file) {
             let line = format!(
@@ -225,33 +235,38 @@ pub fn smart_map(
             );
             block.push_str(&line);
             block.push('\n');
-            sym_lines.push(format!("{} (L{})", sym.qualified_name, sym.start_line));
+            if include_scores {
+                sym_lines.push(format!("{} (L{})", sym.qualified_name, sym.start_line));
+            }
         }
 
-        if map_buf.len() + block.len() > max_chars && !top_files.is_empty() {
+        if map_buf.len() + block.len() > max_chars && included_files > 0 {
             break;
         }
 
         map_buf.push_str(&block);
-        top_files.push(SmartMapFile {
-            path: file.rel_path.clone(),
-            language: file.language.clone(),
-            score: (rank[idx] * 10_000.0).round() / 10_000.0,
-            symbols: sym_lines,
-        });
+        included_files += 1;
+        if include_scores {
+            top_files.push(SmartMapFile {
+                path: file.rel_path.clone(),
+                language: file.language.clone(),
+                score: (rank[idx] * 10_000.0).round() / 10_000.0,
+                symbols: sym_lines,
+            });
+        }
     }
 
     let estimated_tokens = map_buf.len().div_ceil(4);
     Ok(SmartMapReport {
         root: root.to_string_lossy().into_owned(),
         indexed_files: n,
-        included_files: top_files.len(),
+        included_files,
         max_tokens: budget,
         estimated_tokens,
         cache_hits: stats.cache_hits,
         reparsed_files: stats.reparsed_files,
         map: map_buf.trim_end().to_string(),
-        top_files,
+        top_files: include_scores.then_some(top_files),
     })
 }
 
@@ -262,13 +277,17 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn pagerank_surfaces_most_referenced_core_module_and_respects_token_budget() {
+    fn pagerank_excludes_json_lockfiles_and_omits_top_files_by_default() {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("vellum-pr-test-{nanos}"));
+        let dir = std::env::temp_dir().join(format!("vellum-pr-v2-{nanos}"));
         fs::create_dir_all(dir.join("src")).unwrap();
+
+        fs::write(dir.join("package.json"), r#"{"name":"app","type":"module","version":"1.0"}"#).unwrap();
+        fs::write(dir.join("package-lock.json"), r#"{"name":"app","lockfileVersion":3}"#).unwrap();
+        fs::write(dir.join("logo.png.asset.json"), r#"{"url":"/logo.png","size":99}"#).unwrap();
 
         fs::write(
             dir.join("src/core.ts"),
@@ -285,18 +304,19 @@ mod tests {
             "import { createCoreEngine } from './core';\nexport const runB = () => createCoreEngine().start();\n",
         )
         .unwrap();
-        fs::write(
-            dir.join("src/leaf.ts"),
-            "export const unusedLeafHelper = () => 42;\n",
-        )
-        .unwrap();
 
-        let rep = smart_map(&dir, &[], Some(500), &[]).unwrap();
-        assert_eq!(rep.indexed_files, 4);
-        assert!(rep.estimated_tokens <= 500);
-        // `src/core.ts` is referenced by both `a.ts` and `b.ts`, so it should rank #1!
-        assert_eq!(rep.top_files[0].path, "src/core.ts");
-        assert!(rep.map.contains("createCoreEngine"));
+        // Default compact call: `top_files` omitted, JSON/lockfiles excluded!
+        let compact = smart_map(&dir, &[], Some(500), false, &[]).unwrap();
+        assert_eq!(compact.indexed_files, 3);
+        assert!(compact.top_files.is_none());
+        assert!(!compact.map.contains("package.json"));
+        assert!(!compact.map.contains("package-lock.json"));
+        assert!(!compact.map.contains("asset.json"));
+
+        // Optional `include_scores = true` returns ranked `top_files` with `src/core.ts` #1!
+        let detailed = smart_map(&dir, &[], Some(500), true, &[]).unwrap();
+        let tf = detailed.top_files.unwrap();
+        assert_eq!(tf[0].path, "src/core.ts");
 
         let _ = fs::remove_dir_all(&dir);
     }

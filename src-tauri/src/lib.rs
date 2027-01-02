@@ -71,6 +71,10 @@ pub fn run() {
             commands::diagnostics::get_cli_executable_path,
             commands::diagnostics::get_ast_cache_stats,
             commands::diagnostics::clear_ast_cache,
+            commands::diagnostics::check_app_update,
+            commands::diagnostics::get_config_health,
+            commands::diagnostics::get_mcp_setup_status,
+            commands::diagnostics::install_antigravity_mcp_setup,
         ])
         .run(tauri::generate_context!())
         .expect("Erro ao executar o aplicativo Vellum");

@@ -268,6 +268,35 @@ export interface AstCacheStats {
   total_bytes: number;
 }
 
+export interface AppUpdateReport {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  is_prerelease: boolean;
+  release_url: string;
+  release_name: string;
+  published_at: string | null;
+  notes_excerpt: string;
+}
+
+export interface ConfigHealthReport {
+  path: string;
+  schema_version: number;
+  current_schema_version: number;
+  migrated_from: number | null;
+  unknown_keys: string[];
+  detected_encoding: string;
+}
+
+export interface McpSetupStatus {
+  cli_deployed: boolean;
+  cli_path: string;
+  mcp_configured: boolean;
+  mcp_config_path: string;
+  global_rule_installed: boolean;
+  global_rule_path: string;
+}
+
 export type AppRoute =
   | "tools"
   | "profile"

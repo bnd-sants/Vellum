@@ -1037,7 +1037,12 @@ USO (use vellum-cli para execução síncrona em terminal/agentes de IA):\n\
   vellum-cli slice <arquivo> <inicio>:<fim> [--json] [--pretty]\n\
                                       Lê apenas o trecho exato indicado pelo outline ou search\n\
   vellum-cli cache-clear              Limpa o cache incremental do índice AST (~/.config/vellum/cache/ast-index)\n\
-  vellum-cli mcp                      Inicia servidor MCP (10 tools JSON-RPC 2.0 via stdio — zero background)\n\
+  vellum-cli exec [--msvc] [--cwd DIR] -- <cmd> [args...]\n\
+                                      Executa comando com ambiente MSVC + Cargo + shims auto-configurado\n\
+  vellum-cli check [pasta] [--steps build,clippy,test] [--no-fail-fast] [--json] [--pretty]\n\
+                                      Roda build/clippy/test auto-detectados com saída resumida (zero ruído)\n\
+  vellum-cli self-deploy [--gui]      Compila vellum-cli (e opcionalmente vellum.exe) e atualiza o MCP local\n\
+  vellum-cli mcp                      Inicia servidor MCP (11 tools JSON-RPC 2.0 via stdio — zero background)\n\
   vellum-cli --version                Exibe a versão do Vellum\n\
   vellum-cli --help                   Exibe esta ajuda",
         env!("CARGO_PKG_VERSION")
@@ -1374,10 +1379,11 @@ fn run_cli_subcommand(sub: &str, rest: &[String]) -> AppResult<()> {
                 write_stdout_line(&serialize_json(&report, pretty)?)?;
             } else {
                 let mut buf = format!(
-                    "Referências '{}': {} total ({} def, {} imp, {} ref | cache hits: {})\n",
+                    "Referências '{}': {} total ({} def, {} reexp, {} imp, {} ref | cache hits: {})\n",
                     report.symbol,
                     report.total_matches,
                     report.definitions,
+                    report.reexports,
                     report.imports,
                     report.references,
                     report.cache_hits
@@ -1392,6 +1398,7 @@ fn run_cli_subcommand(sub: &str, rest: &[String]) -> AppResult<()> {
         "smart-map" => {
             let max_tokens = parse_flag_value(rest, "--max-tokens")
                 .and_then(|v| v.parse::<usize>().ok());
+            let include_scores = rest.iter().any(|a| a == "--include-scores");
             let focus = parse_repeated_flag(rest, "--focus");
             let excludes = parse_repeated_flag(rest, "--exclude");
             let pos = positional_args(rest, &["--max-tokens", "--focus", "--exclude"]);
@@ -1399,8 +1406,13 @@ fn run_cli_subcommand(sub: &str, rest: &[String]) -> AppResult<()> {
                 .first()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-            let report =
-                crate::services::code_intel::smart_map(&root, &focus, max_tokens, &excludes)?;
+            let report = crate::services::code_intel::smart_map(
+                &root,
+                &focus,
+                max_tokens,
+                include_scores,
+                &excludes,
+            )?;
             if as_json {
                 write_stdout_line(&serialize_json(&report, pretty)?)?;
             } else {
@@ -1422,6 +1434,26 @@ fn run_cli_subcommand(sub: &str, rest: &[String]) -> AppResult<()> {
                 write_stdout_line(&serialize_json(&serde_json::json!({ "removed": removed }), pretty)?)?;
             } else {
                 write_stdout_line(&format!("Cache AST limpo ({removed} arquivo(s) removido(s))."))?;
+            }
+            Ok(())
+        }
+        "self-deploy" => {
+            let include_gui = rest.iter().any(|a| a == "--gui");
+            let pos = positional_args(rest, &[]);
+            let root = pos
+                .first()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let report = crate::services::dev_runner::run_self_deploy(&root, include_gui)?;
+            if as_json {
+                write_stdout_line(&serialize_json(&report, pretty)?)?;
+            } else {
+                write_stdout_line(&format!(
+                    "Deploy concluído em {:.1}s -> {} (gui: {})",
+                    report.duration_ms as f64 / 1000.0,
+                    report.cli_deployed_path,
+                    if report.gui_built { "sim" } else { "não" }
+                ))?;
             }
             Ok(())
         }
@@ -1453,6 +1485,105 @@ pub fn try_run_cli(args: &[String]) -> Option<i32> {
 }
 
 fn execute_and_report(sub: &str, rest: &[String]) -> i32 {
+    if sub == "exec" {
+        let mut force_msvc = false;
+        let mut cwd: Option<PathBuf> = None;
+        let mut cmd_start = None;
+        let mut i = 0;
+        while i < rest.len() {
+            match rest[i].as_str() {
+                "--" => {
+                    cmd_start = Some(i + 1);
+                    break;
+                }
+                "--msvc" => {
+                    force_msvc = true;
+                    i += 1;
+                }
+                "--cwd" => {
+                    if let Some(val) = rest.get(i + 1) {
+                        cwd = Some(PathBuf::from(val));
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                other if !other.starts_with('-') => {
+                    cmd_start = Some(i);
+                    break;
+                }
+                _ => i += 1,
+            }
+        }
+        let Some(start) = cmd_start.filter(|&idx| idx < rest.len()) else {
+            let _ = writeln!(
+                io::stderr(),
+                "Uso: vellum-cli exec [--msvc] [--cwd DIR] -- <comando> [args...]"
+            );
+            return 1;
+        };
+        let program = &rest[start];
+        let cmd_args = &rest[start + 1..];
+        return match crate::services::dev_runner::run_exec_command(
+            cwd.as_deref(),
+            force_msvc,
+            program,
+            cmd_args,
+        ) {
+            Ok(code) => code,
+            Err(err) => {
+                let _ = writeln!(io::stderr(), "Erro [{}]: {}", err.code(), err);
+                1
+            }
+        };
+    }
+
+    if sub == "check" {
+        let as_json = rest.iter().any(|a| a == "--json");
+        let pretty = rest.iter().any(|a| a == "--pretty");
+        let fail_fast = !rest.iter().any(|a| a == "--no-fail-fast");
+        let steps: Vec<String> = parse_flag_value(rest, "--steps")
+            .map(|raw| {
+                raw.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let pos = positional_args(rest, &["--steps"]);
+        let root = pos
+            .first()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        return match crate::services::dev_runner::run_project_check(&root, &steps, fail_fast) {
+            Ok(report) => {
+                if as_json {
+                    if let Ok(s) = serialize_json(&report, pretty) {
+                        let _ = write_stdout_line(&s);
+                    }
+                } else {
+                    let _ = write_stdout_line(
+                        &crate::services::dev_runner::format_project_check_text(&report),
+                    );
+                }
+                if report.passed { 0 } else { 1 }
+            }
+            Err(err) => {
+                if as_json {
+                    let payload = serde_json::json!({
+                        "error": true,
+                        "code": err.code(),
+                        "message": err.to_string()
+                    });
+                    let _ = writeln!(io::stderr(), "{payload}");
+                } else {
+                    let _ = writeln!(io::stderr(), "Erro [{}]: {}", err.code(), err);
+                }
+                1
+            }
+        };
+    }
+
     match run_cli_subcommand(sub, rest) {
         Ok(()) => 0,
         Err(err) => {

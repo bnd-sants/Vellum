@@ -1,26 +1,33 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import {
   Activity,
   AlertTriangle,
   Bot,
   Check,
   CheckCircle2,
+  CloudDownload,
   Copy,
   Eraser,
+  ExternalLink,
+  FileCode2,
   FolderOpen,
   Gauge,
   Loader2,
   RefreshCw,
+  Sparkles,
   Terminal,
   XCircle,
 } from "lucide-react";
 import { formatError, tauriApi } from "../lib/tauri";
 import { formatBytes } from "../lib/themeUtils";
 import type {
+  AppUpdateReport,
   AstCacheStats,
   BootTimingReport,
+  ConfigHealthReport,
   EnvironmentDiagnostics,
+  McpSetupStatus,
 } from "../lib/types";
 
 interface DiagnosticsPageProps {
@@ -68,11 +75,23 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
   const [astCache, setAstCache] = useState<AstCacheStats | null>(null);
   const [clearingAstCache, setClearingAstCache] = useState(false);
 
+  const [updateReport, setUpdateReport] = useState<AppUpdateReport | null>(null);
+  const [checkingAppUpdate, setCheckingAppUpdate] = useState(false);
+  const [configHealth, setConfigHealth] = useState<ConfigHealthReport | null>(null);
+  const [mcpSetup, setMcpSetup] = useState<McpSetupStatus | null>(null);
+  const [installingMcp, setInstallingMcp] = useState(false);
+
   const runScan = useCallback(async () => {
     setLoading(true);
     try {
-      const result = await tauriApi.getDiagnostics();
+      const [result, health, setup] = await Promise.all([
+        tauriApi.getDiagnostics(),
+        tauriApi.getConfigHealth().catch(() => null),
+        tauriApi.getMcpSetupStatus().catch(() => null),
+      ]);
       setData(result);
+      setConfigHealth(health);
+      setMcpSetup(setup);
     } catch (err) {
       onToast("error", "Falha ao executar diagnóstico", formatError(err));
     } finally {
@@ -209,6 +228,49 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
       onToast("error", "Falha ao limpar cache AST", formatError(err));
     } finally {
       setClearingAstCache(false);
+    }
+  };
+
+  const handleCheckAppUpdate = async () => {
+    setCheckingAppUpdate(true);
+    try {
+      const report = await tauriApi.checkAppUpdate(true);
+      setUpdateReport(report);
+      if (report.update_available) {
+        onToast(
+          "info",
+          `Nova versão disponível: v${report.latest_version}`,
+          `Você está na v${report.current_version}.`,
+        );
+      } else {
+        onToast(
+          "success",
+          `Vellum atualizado (v${report.current_version})`,
+          `Última release publicada: v${report.latest_version}.`,
+        );
+      }
+    } catch (err) {
+      onToast("error", "Falha ao verificar atualização do Vellum", formatError(err));
+    } finally {
+      setCheckingAppUpdate(false);
+    }
+  };
+
+  const handleInstallAntigravityMcp = async () => {
+    setInstallingMcp(true);
+    try {
+      const status = await tauriApi.installAntigravityMcpSetup(true);
+      setMcpSetup(status);
+      if (status.cli_path) setCliPath(status.cli_path);
+      onToast(
+        "success",
+        "Antigravity configurado com Vellum MCP + Regra Global",
+        "Clique em Refresh em MCP Servers no Antigravity para carregar imediatamente.",
+      );
+    } catch (err) {
+      onToast("error", "Falha ao configurar Antigravity MCP", formatError(err));
+    } finally {
+      setInstallingMcp(false);
     }
   };
 
@@ -502,7 +564,7 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
                 <div>
                   <div className="flex items-center gap-2 text-[12.5px] font-semibold text-text">
                     <Bot className="w-3.5 h-3.5 text-accent" />
-                    <span>Servidor MCP Nativo — Motor AST Tree-sitter (10 tools via stdio)</span>
+                    <span>Servidor MCP Nativo — Motor AST Tree-sitter &amp; Dev Runner (11 tools via stdio)</span>
                   </div>
                   <p className="text-[11.5px] text-muted mt-0.5">
                     Conecta diretamente em <strong>Antigravity</strong>, <strong>Cursor</strong>,{" "}
@@ -536,18 +598,64 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
                   )}
                   <button
                     type="button"
-                    onClick={() => void handleCopyMcpConfig()}
+                    onClick={() => void handleInstallAntigravityMcp()}
+                    disabled={installingMcp}
                     className="v-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                    title="Implanta vellum-cli.exe em ~/.config/vellum/bin, registra mcpServers.vellum em ~/.gemini/config/mcp_config.json (preservando outros servidores) e instala a regra global ~/.gemini/GEMINI.md"
+                  >
+                    {installingMcp ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {mcpSetup?.mcp_configured && mcpSetup?.global_rule_installed
+                        ? "Atualizar setup Antigravity"
+                        : "Configurar Antigravity (1-clique)"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyMcpConfig()}
+                    className="v-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
                   >
                     {copiedMcpConfig ? (
-                      <Check className="w-3.5 h-3.5" />
+                      <Check className="w-3.5 h-3.5 text-success" />
                     ) : (
-                      <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-3.5 h-3.5 text-muted" />
                     )}
                     <span>{copiedMcpConfig ? "Copiado" : "Copiar config MCP"}</span>
                   </button>
                 </div>
               </div>
+
+              {mcpSetup && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span
+                    className={`border rounded-full px-2.5 py-0.5 font-mono ${
+                      mcpSetup.cli_deployed ? "v-tint-success" : "bg-canvas border-border text-muted"
+                    }`}
+                  >
+                    vellum-cli.exe: {mcpSetup.cli_deployed ? "implantado" : "pendente"}
+                  </span>
+                  <span
+                    className={`border rounded-full px-2.5 py-0.5 font-mono ${
+                      mcpSetup.mcp_configured ? "v-tint-success" : "bg-canvas border-border text-muted"
+                    }`}
+                  >
+                    mcp_config.json: {mcpSetup.mcp_configured ? "registrado" : "não registrado"}
+                  </span>
+                  <span
+                    className={`border rounded-full px-2.5 py-0.5 font-mono ${
+                      mcpSetup.global_rule_installed
+                        ? "v-tint-success"
+                        : "bg-canvas border-border text-muted"
+                    }`}
+                  >
+                    GEMINI.md: {mcpSetup.global_rule_installed ? "regra global ativa" : "opcional"}
+                  </span>
+                </div>
+              )}
 
               <div className="flex flex-wrap gap-1.5">
                 {[
@@ -559,6 +667,7 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
                   "read_symbol",
                   "read_compressed",
                   "read_slice",
+                  "project_check",
                   "env_health",
                   "list_tools",
                 ].map((tool) => (
@@ -574,6 +683,112 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
               <pre className="rounded-xl bg-canvas border border-border p-3 font-mono text-[11.5px] text-text overflow-x-auto leading-relaxed">
                 {mcpConfigJson}
               </pre>
+            </div>
+          </section>
+
+          {/* Atualizações do Vellum (sob demanda) & Saúde do Schema */}
+          <section className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+            <div className="v-card p-4 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[14.5px] font-semibold text-text flex items-center gap-2">
+                    <CloudDownload className="w-4 h-4 text-accent" />
+                    <span>Atualizações do Vellum (sob demanda)</span>
+                  </h3>
+                  <p className="text-[12px] text-muted mt-0.5">
+                    Consulta GitHub Releases apenas quando você clicar — zero processo em segundo plano.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCheckAppUpdate()}
+                  disabled={checkingAppUpdate}
+                  className="v-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] shrink-0"
+                >
+                  {checkingAppUpdate ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5 text-accent" />
+                  )}
+                  <span>Verificar versão</span>
+                </button>
+              </div>
+
+              {updateReport && (
+                <div
+                  className={`rounded-xl border p-3 text-[12px] space-y-2 ${
+                    updateReport.update_available
+                      ? "v-tint-accent"
+                      : "bg-canvas border-border"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-text">
+                      {updateReport.update_available
+                        ? `Nova release disponível: v${updateReport.latest_version}`
+                        : `Você está na versão mais recente (v${updateReport.current_version})`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void openUrl(updateReport.release_url)}
+                      className="v-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11.5px]"
+                    >
+                      <span>Ver no GitHub</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </button>
+                  </div>
+                  {updateReport.notes_excerpt && (
+                    <p className="text-[11.5px] text-muted leading-relaxed">
+                      {updateReport.notes_excerpt}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="v-card p-4 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[14.5px] font-semibold text-text flex items-center gap-2">
+                    <FileCode2 className="w-4 h-4 text-accent-2" />
+                    <span>Saúde do Schema (vellum.toml)</span>
+                  </h3>
+                  <p className="text-[12px] text-muted mt-0.5">
+                    Migração automática <code className="font-mono">v1 → v2</code> e detecção de chaves TOML desconhecidas.
+                  </p>
+                </div>
+                {configHealth && (
+                  <span className="v-tint-success border rounded-full px-2.5 py-0.5 font-mono text-[11px] shrink-0">
+                    schema v{configHealth.schema_version} · {configHealth.detected_encoding}
+                  </span>
+                )}
+              </div>
+
+              {configHealth && (
+                <div className="space-y-2 text-[12px]">
+                  <div className="rounded-lg bg-canvas border border-border px-3 py-2 font-mono text-[11.5px] text-muted break-all">
+                    {configHealth.path}
+                  </div>
+                  {configHealth.unknown_keys.length > 0 ? (
+                    <div className="rounded-lg v-tint-warning border px-3 py-2 space-y-1">
+                      <div className="font-semibold text-[11.5px] flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>
+                          {configHealth.unknown_keys.length} chave(s) TOML desconhecida(s) ignorada(s):
+                        </span>
+                      </div>
+                      <p className="font-mono text-[11px] break-all">
+                        {configHealth.unknown_keys.join(", ")}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-[11.5px] text-muted flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
+                      <span>Nenhuma chave desconhecida detectada; arquivo compatível com schema v{configHealth.current_schema_version}.</span>
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </section>
 

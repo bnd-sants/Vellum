@@ -5,16 +5,18 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tree_sitter::Node;
 
 use crate::error::{AppError, AppResult};
 use crate::services::cli::collect_workspace_files;
 use crate::services::code_intel::ast_cache_dir;
 use crate::services::code_intel::parser::{
-    detect_ast_language, extract_ast_symbols, extract_file_tokens, ExtractedSymbol,
+    detect_ast_language, extract_ast_symbols, extract_file_tokens, parse_source, AstLanguage,
+    ExtractedSymbol,
 };
 use crate::services::fs_util::atomic_write_utf8;
 
-const INDEX_SCHEMA_VERSION: u32 = 1;
+const INDEX_SCHEMA_VERSION: u32 = 2;
 const MAX_INDEXED_FILES: usize = 3_000;
 const MAX_INDEX_FILE_BYTES: u64 = 1024 * 1024;
 
@@ -47,7 +49,7 @@ pub struct IndexLoadStats {
 pub struct ReferenceMatch {
     pub file: String,
     pub line: usize,
-    pub kind: String, // "definition" | "import" | "reference"
+    pub kind: String, // "definition" | "reexport" | "import" | "reference"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enclosing_symbol: Option<String>,
     pub text: String,
@@ -59,6 +61,7 @@ pub struct ReferencesReport {
     pub symbol: String,
     pub total_matches: usize,
     pub definitions: usize,
+    pub reexports: usize,
     pub imports: usize,
     pub references: usize,
     pub truncated: bool,
@@ -86,6 +89,39 @@ fn file_mtime_ms(meta: &fs::Metadata) -> u128 {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis())
         .unwrap_or(0)
+}
+
+/// Skips lockfiles, minified bundles, and non-code data files (`.json`, `.css`) from
+/// the cross-file code dependency index so generic JSON keys (`name`, `type`, `version`,
+/// `url`, `size`) or giant lockfiles (`package-lock.json`) never pollute PageRank or
+/// symbol reference graphs.
+fn should_index_file(path: &Path) -> Option<AstLanguage> {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())?;
+
+    if file_name == "package-lock.json"
+        || file_name == "yarn.lock"
+        || file_name == "pnpm-lock.yaml"
+        || file_name == "cargo.lock"
+        || file_name == "composer.lock"
+        || file_name == "poetry.lock"
+        || file_name.ends_with(".lock")
+        || file_name.ends_with(".asset.json")
+        || file_name.ends_with(".min.js")
+        || file_name.ends_with(".min.css")
+        || file_name.ends_with(".map")
+    {
+        return None;
+    }
+
+    let lang = detect_ast_language(path)?;
+    // Exclude JSON & CSS from code dependency indexing (still supported in read_outline / read_slice).
+    if matches!(lang, AstLanguage::Json | AstLanguage::Css) {
+        return None;
+    }
+    Some(lang)
 }
 
 /// Loads or incrementally updates the workspace AST index (keyed by `mtime + size`)
@@ -122,7 +158,7 @@ pub fn load_or_update_workspace_index(
     let mut reparsed_files = 0usize;
 
     for path in all_files {
-        let Some(lang) = detect_ast_language(&path) else {
+        let Some(lang) = should_index_file(&path) else {
             continue;
         };
         let Ok(meta) = fs::metadata(&path) else {
@@ -180,8 +216,10 @@ pub fn load_or_update_workspace_index(
         files: next_files,
     };
 
-    // Persist cache atomically whenever anything changed or cache didn't exist yet.
-    if reparsed_files > 0 || !cached_files.is_empty() || cache_path.as_ref().is_some_and(|p| !p.exists()) {
+    if reparsed_files > 0
+        || !cached_files.is_empty()
+        || cache_path.as_ref().is_some_and(|p| !p.exists())
+    {
         if let Some(ref cpath) = cache_path {
             if let Ok(serialized) = serde_json::to_string(&index) {
                 let _ = atomic_write_utf8(cpath, &serialized);
@@ -196,48 +234,165 @@ pub fn load_or_update_workspace_index(
     })
 }
 
-fn is_ident_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OccurKind {
+    Definition,
+    Reexport,
+    Import,
+    Reference,
 }
 
-fn line_contains_identifier(line: &str, ident: &str) -> bool {
-    let haystack = line.as_bytes();
-    let needle = ident.as_bytes();
-    if needle.is_empty() || needle.len() > haystack.len() {
-        return false;
-    }
-    let mut start = 0;
-    while let Some(pos) = line[start..].find(ident) {
-        let abs = start + pos;
-        let left_ok = abs == 0 || !is_ident_char(haystack[abs - 1]);
-        let right_idx = abs + needle.len();
-        let right_ok = right_idx == haystack.len() || !is_ident_char(haystack[right_idx]);
-        if left_ok && right_ok {
-            return true;
+impl OccurKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Definition => "definition",
+            Self::Reexport => "reexport",
+            Self::Import => "import",
+            Self::Reference => "reference",
         }
-        start = abs + 1;
     }
-    false
+
+    fn priority(self) -> u8 {
+        match self {
+            Self::Definition => 0,
+            Self::Reexport => 1,
+            Self::Import => 2,
+            Self::Reference => 3,
+        }
+    }
 }
 
-fn is_import_line(trimmed: &str) -> bool {
-    trimmed.starts_with("import ")
-        || trimmed.starts_with("import{")
-        || trimmed.starts_with("use ")
-        || trimmed.starts_with("from ")
-        || trimmed.starts_with("pub use ")
-        || trimmed.starts_with("pub(crate) use ")
+/// Walks the `tree-sitter` AST of a candidate file to collect exact identifier occurrences,
+/// completely skipping comments and string literals (e.g. `describe("deriveClinicalAlerts", ...)`),
+/// and classifying each line cleanly into `definition`, `reexport`, `import`, or `reference`.
+fn collect_ast_line_occurrences(
+    lang: AstLanguage,
+    source: &str,
+    lookup_ident: &str,
+    def_lines: &HashSet<usize>,
+) -> BTreeMap<usize, OccurKind> {
+    let mut per_line: BTreeMap<usize, OccurKind> = BTreeMap::new();
+    let Ok(tree) = parse_source(lang, source) else {
+        return per_line;
+    };
+
+    fn is_rust_pub_use(node: Node<'_>) -> bool {
+        if node.kind() != "use_declaration" {
+            return false;
+        }
+        let mut cursor = node.walk();
+        let has_vis = node
+            .children(&mut cursor)
+            .any(|c| c.kind() == "visibility_modifier");
+        has_vis
+    }
+
+    fn visit(
+        node: Node<'_>,
+        source: &str,
+        lookup_ident: &str,
+        def_lines: &HashSet<usize>,
+        in_import: bool,
+        in_reexport: bool,
+        per_line: &mut BTreeMap<usize, OccurKind>,
+    ) {
+        let kind = node.kind();
+
+        // Skip all comments and string literals so test names/logs never trigger false references!
+        if matches!(
+            kind,
+            "comment"
+                | "line_comment"
+                | "block_comment"
+                | "string"
+                | "string_literal"
+                | "string_fragment"
+                | "raw_string_literal"
+                | "template_string"
+                | "interpreted_string_literal"
+                | "char_literal"
+        ) {
+            return;
+        }
+
+        let now_reexport = in_reexport
+            || matches!(kind, "export_clause" | "export_specifier")
+            || is_rust_pub_use(node);
+
+        let now_import = !now_reexport
+            && (in_import
+                || matches!(
+                    kind,
+                    "import_statement"
+                        | "import_declaration"
+                        | "import_from_statement"
+                        | "use_declaration"
+                ));
+
+        if matches!(
+            kind,
+            "identifier"
+                | "type_identifier"
+                | "property_identifier"
+                | "field_identifier"
+                | "shorthand_property_identifier"
+                | "shorthand_property_identifier_pattern"
+        ) {
+            if let Ok(text) = node.utf8_text(source.as_bytes()) {
+                if text == lookup_ident {
+                    let line_no = node.start_position().row + 1;
+                    let occ = if def_lines.contains(&line_no) {
+                        OccurKind::Definition
+                    } else if now_reexport {
+                        OccurKind::Reexport
+                    } else if now_import {
+                        OccurKind::Import
+                    } else {
+                        OccurKind::Reference
+                    };
+
+                    per_line
+                        .entry(line_no)
+                        .and_modify(|existing| {
+                            if occ.priority() < existing.priority() {
+                                *existing = occ;
+                            }
+                        })
+                        .or_insert(occ);
+                }
+            }
+            return;
+        }
+
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            visit(
+                child,
+                source,
+                lookup_ident,
+                def_lines,
+                now_import,
+                now_reexport,
+                per_line,
+            );
+        }
+    }
+
+    visit(
+        tree.root_node(),
+        source,
+        lookup_ident,
+        def_lines,
+        false,
+        false,
+        &mut per_line,
+    );
+    per_line
 }
 
-fn is_comment_line(trimmed: &str) -> bool {
-    trimmed.starts_with("//")
-        || trimmed.starts_with('#')
-        || trimmed.starts_with("/*")
-        || trimmed.starts_with('*')
-}
-
-/// Finds cross-file occurrences of a symbol across a workspace, classifying each hit
-/// cleanly as `definition`, `import`, or `reference` with enclosing symbol context.
+/// Finds cross-file occurrences of a symbol across a workspace using real `tree-sitter` AST
+/// matching (skipping string literals and comments), classifying each hit cleanly as
+/// `definition`, `reexport`, `import`, or `reference` with enclosing symbol context.
 pub fn find_references(
     root: &Path,
     symbol: &str,
@@ -251,12 +406,12 @@ pub fn find_references(
         ));
     }
 
-    // Support both `ClassName.method` and plain `method`.
     let lookup_ident = target.rsplit('.').next().unwrap_or(target);
 
     let stats = load_or_update_workspace_index(root, extra_excludes)?;
     let mut matches = Vec::new();
     let mut definitions = 0usize;
+    let mut reexports = 0usize;
     let mut imports = 0usize;
     let mut references = 0usize;
     let mut truncated = false;
@@ -274,6 +429,9 @@ pub fn find_references(
         }
 
         let full_path = root.join(rel_path);
+        let Some(lang) = detect_ast_language(&full_path) else {
+            continue;
+        };
         let Ok(source) = fs::read_to_string(&full_path) else {
             continue;
         };
@@ -285,53 +443,23 @@ pub fn find_references(
             .map(|s| s.start_line)
             .collect();
 
-        let mut in_import_block = false;
+        let occurrences = collect_ast_line_occurrences(lang, &source, lookup_ident, &def_lines);
+        if occurrences.is_empty() {
+            continue;
+        }
 
-        for (idx, raw_line) in source.lines().enumerate() {
-            let line_no = idx + 1;
-            let trimmed = raw_line.trim();
-            if trimmed.is_empty() || is_comment_line(trimmed) {
-                continue;
+        let source_lines: Vec<&str> = source.lines().collect();
+        for (line_no, occ_kind) in occurrences {
+            match occ_kind {
+                OccurKind::Definition => definitions += 1,
+                OccurKind::Reexport => reexports += 1,
+                OccurKind::Import => imports += 1,
+                OccurKind::Reference => references += 1,
             }
-
-            let line_is_import = if in_import_block {
-                if trimmed.contains("} from") || trimmed.ends_with(';') || trimmed.starts_with('}') {
-                    in_import_block = false;
-                }
-                true
-            } else if is_import_line(trimmed) {
-                if trimmed.contains('{') && !trimmed.contains('}') {
-                    in_import_block = true;
-                }
-                true
-            } else {
-                false
-            };
-
-            if !line_contains_identifier(raw_line, lookup_ident) {
-                continue;
-            }
-
-            let kind = if def_lines.contains(&line_no) {
-                definitions += 1;
-                "definition"
-            } else if line_is_import {
-                imports += 1;
-                "import"
-            } else {
-                references += 1;
-                "reference"
-            };
 
             if matches.len() < max_results {
-                // Find innermost enclosing symbol for context.
-                let enclosing_symbol = indexed
-                    .symbols
-                    .iter()
-                    .filter(|s| s.start_line <= line_no && line_no <= s.end_line)
-                    .min_by_key(|s| s.end_line.saturating_sub(s.start_line))
-                    .map(|s| s.qualified_name.clone());
-
+                let raw_line = source_lines.get(line_no.saturating_sub(1)).copied().unwrap_or("");
+                let trimmed = raw_line.trim();
                 let text = if trimmed.chars().count() > 130 {
                     let short: String = trimmed.chars().take(127).collect();
                     format!("{short}...")
@@ -339,10 +467,17 @@ pub fn find_references(
                     trimmed.to_string()
                 };
 
+                let enclosing_symbol = indexed
+                    .symbols
+                    .iter()
+                    .filter(|s| s.start_line <= line_no && line_no <= s.end_line)
+                    .min_by_key(|s| s.end_line.saturating_sub(s.start_line))
+                    .map(|s| s.qualified_name.clone());
+
                 matches.push(ReferenceMatch {
                     file: rel_path.clone(),
                     line: line_no,
-                    kind: kind.to_string(),
+                    kind: occ_kind.as_str().to_string(),
                     enclosing_symbol,
                     text,
                 });
@@ -352,13 +487,13 @@ pub fn find_references(
         }
     }
 
-    // Sort definitions first, then imports, then references.
     matches.sort_by(|a, b| {
         fn rank(k: &str) -> u8 {
             match k {
                 "definition" => 0,
-                "import" => 1,
-                _ => 2,
+                "reexport" => 1,
+                "import" => 2,
+                _ => 3,
             }
         }
         rank(&a.kind)
@@ -367,12 +502,13 @@ pub fn find_references(
             .then_with(|| a.line.cmp(&b.line))
     });
 
-    let total_matches = definitions + imports + references;
+    let total_matches = definitions + reexports + imports + references;
     Ok(ReferencesReport {
         root: root.to_string_lossy().into_owned(),
         symbol: target.to_string(),
         total_matches,
         definitions,
+        reexports,
         imports,
         references,
         truncated,
@@ -388,36 +524,54 @@ mod tests {
     use std::time::SystemTime;
 
     #[test]
-    fn incremental_index_caches_by_mtime_and_classifies_references() {
+    fn incremental_index_skips_json_lockfiles_and_ast_refs_ignore_strings_and_classify_reexports() {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("vellum-index-test-{nanos}"));
-        fs::create_dir_all(dir.join("src")).unwrap();
+        let dir = std::env::temp_dir().join(format!("vellum-index-v2-{nanos}"));
+        fs::create_dir_all(dir.join("src/clinical")).unwrap();
+
+        fs::write(dir.join("package.json"), r#"{"name":"demo","version":"1.0.0"}"#).unwrap();
+        fs::write(dir.join("package-lock.json"), r#"{"lockfileVersion":3}"#).unwrap();
+        fs::write(dir.join("logo.png.asset.json"), r#"{"size":123}"#).unwrap();
 
         fs::write(
-            dir.join("src/repo.ts"),
-            "export class PlanRepo {\n  async approvePlan(id: string) { return id; }\n}\n",
+            dir.join("src/clinical/alerts.ts"),
+            "export function deriveClinicalAlerts(x: number) { return x > 0; }\n",
         )
         .unwrap();
         fs::write(
-            dir.join("src/service.ts"),
-            "import { PlanRepo } from './repo';\nexport async function runApproval(repo: PlanRepo) {\n  return repo.approvePlan('1');\n}\n",
+            dir.join("src/clinical/index.ts"),
+            "export { deriveClinicalAlerts } from './alerts';\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("src/clinical/alerts.test.ts"),
+            concat!(
+                "import { deriveClinicalAlerts } from './index';\n",
+                "describe(\"deriveClinicalAlerts (PR-01 / PR-02)\", () => {\n",
+                "  // deriveClinicalAlerts comment should be ignored\n",
+                "  expect(deriveClinicalAlerts(1)).toBe(true);\n",
+                "});\n",
+            ),
         )
         .unwrap();
 
-        let first = find_references(&dir, "approvePlan", 50, &[]).unwrap();
+        let first = find_references(&dir, "deriveClinicalAlerts", 50, &[]).unwrap();
         assert_eq!(first.definitions, 1);
+        assert_eq!(first.reexports, 1);
+        assert_eq!(first.imports, 1);
+        // Only line 4 (`expect(deriveClinicalAlerts(1))`), NOT line 2 (`describe("deriveClinicalAlerts ...")`) or line 3 comment!
         assert_eq!(first.references, 1);
-        assert_eq!(first.reparsed_files, 2);
+        assert!(!first
+            .matches
+            .iter()
+            .any(|m| m.text.contains("describe(\"deriveClinicalAlerts")));
 
-        // Second run should hit incremental disk cache!
-        let second = find_references(&dir, "PlanRepo", 50, &[]).unwrap();
-        assert_eq!(second.definitions, 1);
-        assert_eq!(second.imports, 1);
-        assert_eq!(second.references, 1);
-        assert_eq!(second.cache_hits, 2);
+        // Verify JSON / lockfiles were NOT indexed and cache hits work on 2nd run
+        let second = find_references(&dir, "deriveClinicalAlerts", 50, &[]).unwrap();
+        assert_eq!(second.cache_hits, 3);
         assert_eq!(second.reparsed_files, 0);
 
         let _ = fs::remove_dir_all(&dir);
