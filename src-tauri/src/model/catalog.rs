@@ -194,7 +194,7 @@ pub fn default_catalog() -> Vec<ToolSpec> {
             display_name: "ast-grep".to_string(),
             description: "Busca e refatoração estrutural de código por AST (árvore sintática) para devs e IAs.".to_string(),
             category: "Dev".to_string(),
-            binary_name: "sg".to_string(),
+            binary_name: "ast-grep".to_string(),
             scoop_bucket: "main".to_string(),
             github_repo: "ast-grep/ast-grep".to_string(),
             managed_by_default: false,

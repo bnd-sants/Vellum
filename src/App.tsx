@@ -33,7 +33,7 @@ import { ProfilePage } from "./pages/ProfilePage";
 import { ThemesPage } from "./pages/ThemesPage";
 import { ToolsPage } from "./pages/ToolsPage";
 
-const APP_VERSION = "0.8.0-beta.4";
+const APP_VERSION = "0.9.0-beta.5";
 const ONBOARDING_STORAGE_KEY = "vellum.onboarding.done.v1";
 
 export const App: React.FC = () => {

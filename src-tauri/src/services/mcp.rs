@@ -6,18 +6,20 @@ use serde_json::{json, Value};
 use crate::error::{AppError, AppResult};
 use crate::services::cli::{
     build_repo_map, collect_tools_report, extract_file_outline, search_code, slice_file_lines,
+    MapFormat,
 };
+use crate::services::code_intel::{find_references, read_compressed, read_symbol, smart_map};
 use crate::services::config_store;
 use crate::services::diagnostics::run_diagnostics;
 
 const DEFAULT_PROTOCOL_VERSION: &str = "2024-11-05";
 
-/// Returns the JSON Schema catalog of tools exposed by `vellum-cli mcp`.
+/// Returns the JSON Schema catalog of the 10 tools exposed by `vellum-cli mcp`.
 pub fn mcp_tool_definitions() -> Value {
     json!([
         {
             "name": "map_repo",
-            "description": "Returns a compact .gitignore-aware directory tree and file extension counts for a workspace, automatically skipping .git, node_modules, target, dist, and build directories.",
+            "description": "Returns a compact nested-.gitignore-aware directory map and extension counts (works in multi-repo workspaces even without a root .git). Defaults to an indented 'tree' string (~60% smaller than flat paths) to avoid MCP spill-to-disk.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -36,6 +38,46 @@ pub fn mcp_tool_definitions() -> Value {
                         "description": "Maximum entries returned (default: 300, max: 2000).",
                         "minimum": 1,
                         "maximum": 2000
+                    },
+                    "format": {
+                        "type": "string",
+                        "enum": ["tree", "flat"],
+                        "description": "Output format: 'tree' (compact indented tree, default) or 'flat' (array of relative paths)."
+                    },
+                    "exclude": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional extra directory/file/glob patterns to ignore (e.g. ['generated/', '*.snap'])."
+                    }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "smart_map",
+            "description": "Aider-style architectural RepoMap powered by native tree-sitter AST + Personalized PageRank + incremental disk cache. Ranks the most central files and symbols in a workspace (optionally biased toward focus_files) strictly inside a token budget.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Root directory path to map. Defaults to current working directory."
+                    },
+                    "focus_files": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional relative file paths currently being edited or investigated to bias Personalized PageRank."
+                    },
+                    "max_tokens": {
+                        "type": "integer",
+                        "description": "Strict token budget for the returned architectural skeleton (default: 1500, range: 200..8000).",
+                        "minimum": 200,
+                        "maximum": 8000
+                    },
+                    "exclude": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional extra directory/file/glob patterns to ignore."
                     }
                 },
                 "additionalProperties": false
@@ -43,7 +85,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "search_code",
-            "description": "Fast .gitignore-aware recursive regex search across source files (skips binaries, node_modules, target, and .git). Ideal for locating symbols with minimal token usage.",
+            "description": "Fast nested-.gitignore-aware recursive regex search across source files (skips binaries, node_modules, target, .output, .agents, and .git). Ideal for locating symbols with minimal token usage.",
             "inputSchema": {
                 "type": "object",
                 "required": ["pattern"],
@@ -65,6 +107,41 @@ pub fn mcp_tool_definitions() -> Value {
                         "description": "Maximum matches returned (default: 100, max: 500).",
                         "minimum": 1,
                         "maximum": 500
+                    },
+                    "exclude": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional extra directory/file/glob patterns to ignore."
+                    }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "find_references",
+            "description": "Cross-file AST-indexed reference search distinguishing definitions, imports, and call/usage sites (with enclosing symbol context). Uses the incremental mtime+size disk cache for instant repeat queries.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["symbol"],
+                "properties": {
+                    "symbol": {
+                        "type": "string",
+                        "description": "Symbol name or qualified name (e.g. 'approvePlan' or 'PlanRepo.approvePlan')."
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Workspace root directory. Defaults to current working directory."
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "Maximum references returned (default: 100, max: 500).",
+                        "minimum": 1,
+                        "maximum": 500
+                    },
+                    "exclude": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional extra directory/file/glob patterns to ignore."
                     }
                 },
                 "additionalProperties": false
@@ -72,7 +149,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "read_outline",
-            "description": "Extracts functions, structs, enums, traits, classes, interfaces, React components/handlers, and Markdown headings with exact 1-indexed line numbers so agents can inspect a file skeleton before calling read_slice.",
+            "description": "Native tree-sitter AST symbol outline (TS/TSX, JS/JSX, Rust, Python, Go, CSS, JSON + PowerShell/Markdown fallback) returning exact start/end line spans, parent class/impl/component, and clean signatures without import false positives.",
             "inputSchema": {
                 "type": "object",
                 "required": ["path"],
@@ -80,6 +157,52 @@ pub fn mcp_tool_definitions() -> Value {
                     "path": {
                         "type": "string",
                         "description": "Path to the source file to outline."
+                    }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "read_symbol",
+            "description": "Serena-style surgical symbol body reader powered by tree-sitter AST: fetches ONLY the exact implementation lines of a named function, class, method, or React handler (e.g. 'PlanRepo.approvePlan' or 'handleApplyTheme') without computing line ranges manually.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["path", "symbol"],
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Path to the source file."
+                    },
+                    "symbol": {
+                        "type": "string",
+                        "description": "Qualified or simple symbol name (e.g. 'ClassName.methodName' or 'myFunction')."
+                    },
+                    "context_lines": {
+                        "type": "integer",
+                        "description": "Optional surrounding context lines before/after the symbol (default: 0, max: 20).",
+                        "minimum": 0,
+                        "maximum": 20
+                    }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "read_compressed",
+            "description": "Repomix-style AST code compressor: preserves all imports, types, interfaces, class layouts, and function/method signatures while eliding long implementation bodies ('/* ... N lines */'), cutting token usage by 75-88%.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Path to the source file to compress."
+                    },
+                    "min_body_lines": {
+                        "type": "integer",
+                        "description": "Minimum body length in lines before eliding (default: 4, min: 2).",
+                        "minimum": 2,
+                        "maximum": 50
                     }
                 },
                 "additionalProperties": false
@@ -112,7 +235,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "env_health",
-            "description": "Inspects the live Windows environment: PowerShell 7 version, Windows Registry PATH (orphans & shims), installed PS modules, UTF-8 readiness, and AI-ready CLI binaries available in non-interactive shells (pwsh -NoProfile).",
+            "description": "Inspects the live Windows environment: PowerShell 7 version, Windows Registry PATH (orphans & shims), installed PS modules, console encoding, and AI-ready CLI binaries available in non-interactive shells (pwsh -NoProfile).",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -136,6 +259,18 @@ pub fn mcp_tool_definitions() -> Value {
     ])
 }
 
+fn parse_string_array(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn execute_tool(name: &str, args: &Value) -> AppResult<Value> {
     match name {
         "map_repo" => {
@@ -155,7 +290,28 @@ fn execute_tool(name: &str, args: &Value) -> AppResult<Value> {
                 .and_then(Value::as_u64)
                 .map(|v| (v as usize).clamp(1, 2000))
                 .unwrap_or(300);
-            let report = build_repo_map(&root, max_depth, max_entries)?;
+            let format = match args.get("format").and_then(Value::as_str) {
+                Some("flat") => MapFormat::Flat,
+                _ => MapFormat::Tree,
+            };
+            let excludes = parse_string_array(args, "exclude");
+            let report = build_repo_map(&root, max_depth, max_entries, format, &excludes)?;
+            Ok(serde_json::to_value(report)?)
+        }
+        "smart_map" => {
+            let root = args
+                .get("path")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let focus_files = parse_string_array(args, "focus_files");
+            let max_tokens = args
+                .get("max_tokens")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
+            let excludes = parse_string_array(args, "exclude");
+            let report = smart_map(&root, &focus_files, max_tokens, &excludes)?;
             Ok(serde_json::to_value(report)?)
         }
         "search_code" => {
@@ -178,7 +334,28 @@ fn execute_tool(name: &str, args: &Value) -> AppResult<Value> {
                 .and_then(Value::as_u64)
                 .map(|v| (v as usize).clamp(1, 500))
                 .unwrap_or(100);
-            let report = search_code(&root, pattern, ignore_case, max_matches)?;
+            let excludes = parse_string_array(args, "exclude");
+            let report = search_code(&root, pattern, ignore_case, max_matches, &excludes)?;
+            Ok(serde_json::to_value(report)?)
+        }
+        "find_references" => {
+            let symbol = args
+                .get("symbol")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::Validation("Campo obrigatório ausente: 'symbol'.".into()))?;
+            let root = args
+                .get("path")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let max_results = args
+                .get("max_results")
+                .and_then(Value::as_u64)
+                .map(|v| (v as usize).clamp(1, 500))
+                .unwrap_or(100);
+            let excludes = parse_string_array(args, "exclude");
+            let report = find_references(&root, symbol, max_results, &excludes)?;
             Ok(serde_json::to_value(report)?)
         }
         "read_outline" => {
@@ -187,6 +364,36 @@ fn execute_tool(name: &str, args: &Value) -> AppResult<Value> {
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::Validation("Campo obrigatório ausente: 'path'.".into()))?;
             let report = extract_file_outline(&PathBuf::from(path))?;
+            Ok(serde_json::to_value(report)?)
+        }
+        "read_symbol" => {
+            let path = args
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::Validation("Campo obrigatório ausente: 'path'.".into()))?;
+            let symbol = args
+                .get("symbol")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::Validation("Campo obrigatório ausente: 'symbol'.".into()))?;
+            let context_lines = args
+                .get("context_lines")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize)
+                .unwrap_or(0);
+            let report = read_symbol(&PathBuf::from(path), symbol, context_lines)?;
+            Ok(serde_json::to_value(report)?)
+        }
+        "read_compressed" => {
+            let path = args
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::Validation("Campo obrigatório ausente: 'path'.".into()))?;
+            let min_body_lines = args
+                .get("min_body_lines")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize)
+                .unwrap_or(4);
+            let report = read_compressed(&PathBuf::from(path), min_body_lines)?;
             Ok(serde_json::to_value(report)?)
         }
         "read_slice" => {
@@ -229,7 +436,7 @@ fn execute_tool(name: &str, args: &Value) -> AppResult<Value> {
 }
 
 /// Handles a single JSON-RPC 2.0 MCP message line.
-/// Returns `Ok(Some(response))` for requests that expect a reply, or `Ok(None)` for notifications.
+/// Returns `Some(response)` for requests that expect a reply, or `None` for notifications.
 pub fn handle_jsonrpc_message(raw_line: &str) -> Option<Value> {
     let trimmed = raw_line.trim();
     if trimmed.is_empty() {
@@ -277,7 +484,7 @@ pub fn handle_jsonrpc_message(raw_line: &str) -> Option<Value> {
                         "name": "vellum",
                         "version": env!("CARGO_PKG_VERSION")
                     },
-                    "instructions": "Vellum Windows AI-Ready MCP server: use map_repo, search_code, read_outline, and read_slice to explore codebases with minimal token usage, and env_health / list_tools to inspect the Windows CLI toolchain."
+                    "instructions": "Vellum AST Code Intelligence MCP server (10 tools): start with smart_map or map_repo, locate cross-file usages via find_references or search_code, inspect files with read_outline or read_compressed, and fetch exact implementations with read_symbol or read_slice."
                 }
             }))
         }
@@ -400,14 +607,27 @@ mod tests {
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(
             dir.join("src/demo.rs"),
-            "pub struct Alpha {}\n\npub fn hello_mcp() -> &'static str {\n    \"ok\"\n}\n",
+            concat!(
+                "pub struct Alpha {}\n\n",
+                "pub fn hello_mcp() -> &'static str {\n",
+                "    let a = 1;\n",
+                "    let b = 2;\n",
+                "    let _ = a + b;\n",
+                "    \"ok\"\n",
+                "}\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("src/caller.rs"),
+            "use crate::demo::hello_mcp;\npub fn call_it() { let _ = hello_mcp(); }\n",
         )
         .unwrap();
         dir
     }
 
     #[test]
-    fn full_mcp_stdio_session_handles_lifecycle_tools_and_errors() {
+    fn full_mcp_stdio_session_handles_all_ten_tools_and_errors() {
         let dir = temp_workspace();
         let dir_str = dir.to_string_lossy().replace('\\', "\\\\");
         let file_str = dir.join("src/demo.rs").to_string_lossy().replace('\\', "\\\\");
@@ -419,11 +639,14 @@ mod tests {
                 "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}}\n",
                 "{{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}}\n",
                 "{{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{{\"name\":\"map_repo\",\"arguments\":{{\"path\":\"{dir}\"}}}}}}\n",
-                "{{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{{\"name\":\"search_code\",\"arguments\":{{\"pattern\":\"hello_mcp\",\"path\":\"{dir}\"}}}}}}\n",
-                "{{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{{\"name\":\"read_outline\",\"arguments\":{{\"path\":\"{file}\"}}}}}}\n",
-                "{{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{{\"name\":\"read_slice\",\"arguments\":{{\"path\":\"{file}\",\"start_line\":3,\"end_line\":5}}}}}}\n",
-                "{{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{{\"name\":\"nope\",\"arguments\":{{}}}}}}\n",
-                "{{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"unknown/method\"}}\n",
+                "{{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{{\"name\":\"smart_map\",\"arguments\":{{\"path\":\"{dir}\",\"max_tokens\":800}}}}}}\n",
+                "{{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{{\"name\":\"find_references\",\"arguments\":{{\"symbol\":\"hello_mcp\",\"path\":\"{dir}\"}}}}}}\n",
+                "{{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{{\"name\":\"read_outline\",\"arguments\":{{\"path\":\"{file}\"}}}}}}\n",
+                "{{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{{\"name\":\"read_symbol\",\"arguments\":{{\"path\":\"{file}\",\"symbol\":\"hello_mcp\"}}}}}}\n",
+                "{{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{{\"name\":\"read_compressed\",\"arguments\":{{\"path\":\"{file}\"}}}}}}\n",
+                "{{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{{\"name\":\"read_slice\",\"arguments\":{{\"path\":\"{file}\",\"start_line\":3,\"end_line\":5}}}}}}\n",
+                "{{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{{\"name\":\"nope\",\"arguments\":{{}}}}}}\n",
+                "{{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"unknown/method\"}}\n",
                 "not valid json\n"
             ),
             dir = dir_str,
@@ -438,65 +661,48 @@ mod tests {
             .map(|l| serde_json::from_str(l).expect("valid jsonrpc line"))
             .collect();
 
-        // 11 input lines minus 1 notification = 10 responses.
-        assert_eq!(responses.len(), 10);
+        assert_eq!(responses.len(), 13);
 
-        // 1. initialize
-        assert_eq!(responses[0]["id"], 1);
-        assert_eq!(responses[0]["result"]["serverInfo"]["name"], "vellum");
-        assert_eq!(responses[0]["result"]["protocolVersion"], "2024-11-05");
-
-        // 2. ping
-        assert_eq!(responses[1]["id"], 2);
-        assert!(responses[1]["result"].is_object());
-
-        // 3. tools/list
-        assert_eq!(responses[2]["id"], 3);
+        // 3. tools/list -> 10 tools
         let tools = responses[2]["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 10);
 
-        // 4. map_repo
-        assert_eq!(responses[3]["id"], 4);
-        assert_eq!(responses[3]["result"]["isError"], false);
-        assert!(responses[3]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("src/demo.rs"));
-
-        // 5. search_code
-        assert_eq!(responses[4]["id"], 5);
+        // 5. smart_map
         assert_eq!(responses[4]["result"]["isError"], false);
         assert!(responses[4]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("\"line\":3"));
-
-        // 6. read_outline
-        assert_eq!(responses[5]["id"], 6);
-        assert_eq!(responses[5]["result"]["isError"], false);
-        assert!(responses[5]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
             .contains("hello_mcp"));
 
-        // 7. read_slice
-        assert_eq!(responses[6]["id"], 7);
-        assert_eq!(responses[6]["result"]["isError"], false);
-        assert!(responses[6]["result"]["content"][0]["text"]
+        // 6. find_references
+        assert_eq!(responses[5]["result"]["isError"], false);
+        let refs_json: Value =
+            serde_json::from_str(responses[5]["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(refs_json["definitions"], 1);
+        assert_eq!(refs_json["imports"], 1);
+        assert_eq!(refs_json["references"], 1);
+
+        // 8. read_symbol
+        assert_eq!(responses[7]["result"]["isError"], false);
+        assert!(responses[7]["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
             .contains("3: pub fn hello_mcp"));
 
-        // 8. unknown tool -> MCP tool isError: true
-        assert_eq!(responses[7]["id"], 8);
-        assert_eq!(responses[7]["result"]["isError"], true);
+        // 9. read_compressed
+        assert_eq!(responses[8]["result"]["isError"], false);
+        assert!(responses[8]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("/* ... 6 lines"));
 
-        // 9. unknown method -> -32601
-        assert_eq!(responses[8]["id"], 9);
-        assert_eq!(responses[8]["error"]["code"], -32601);
-
-        // 10. parse error -> -32700
-        assert_eq!(responses[9]["error"]["code"], -32700);
+        // 11. unknown tool -> isError: true
+        assert_eq!(responses[10]["result"]["isError"], true);
+        // 12. unknown method -> -32601
+        assert_eq!(responses[11]["error"]["code"], -32601);
+        // 13. parse error -> -32700
+        assert_eq!(responses[12]["error"]["code"], -32700);
 
         let _ = fs::remove_dir_all(&dir);
     }

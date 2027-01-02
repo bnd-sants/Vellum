@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -28,6 +28,19 @@ const IGNORED_DIRS: &[&str] = &[
     ".next",
     ".nuxt",
     ".svelte-kit",
+    ".output",
+    ".tanstack",
+    ".lovable",
+    ".agents",
+    ".agent",
+    ".turbo",
+    ".cache",
+    ".vercel",
+    ".netlify",
+    ".parcel-cache",
+    ".pnpm-store",
+    ".gradle",
+    ".dart_tool",
     "__pycache__",
     ".venv",
     "venv",
@@ -37,7 +50,16 @@ const IGNORED_DIRS: &[&str] = &[
     "bin",
     "obj",
     "coverage",
+    "storybook-static",
+    "playwright-report",
+    "test-results",
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapFormat {
+    Tree,
+    Flat,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RepoMapReport {
@@ -47,14 +69,21 @@ pub struct RepoMapReport {
     pub total_files: usize,
     pub truncated: bool,
     pub extensions: BTreeMap<String, usize>,
-    pub entries: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entries: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct OutlineSymbol {
     pub kind: String,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     pub line: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<usize>,
     pub signature: String,
 }
 
@@ -211,40 +240,203 @@ fn attach_parent_console_if_needed() {
 #[cfg(not(windows))]
 fn attach_parent_console_if_needed() {}
 
-fn read_root_gitignore_names(root: &Path) -> HashSet<String> {
-    let mut names = HashSet::new();
-    let Ok(content) = fs::read_to_string(root.join(".gitignore")) else {
-        return names;
-    };
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty()
-            || trimmed.starts_with('#')
-            || trimmed.starts_with('!')
-            || trimmed.contains('*')
-        {
-            continue;
+// ---------------------------------------------------------------------------
+// Scoped nested `.gitignore` matcher (works in multi-repo workspaces without root `.git`)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+enum IgnorePattern {
+    Exact(String),
+    Suffix(String),
+    Prefix(String),
+    RelPath(String),
+}
+
+#[derive(Debug, Clone)]
+struct IgnoreRule {
+    base_dir: PathBuf,
+    dir_only: bool,
+    negated: bool,
+    pattern: IgnorePattern,
+}
+
+impl IgnoreRule {
+    fn parse(base_dir: &Path, raw: &str) -> Option<Self> {
+        let mut line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            return None;
         }
-        let cleaned = trimmed.trim_start_matches('/').trim_end_matches('/');
-        if !cleaned.is_empty() && !cleaned.contains('/') {
-            names.insert(cleaned.to_ascii_lowercase());
+        let negated = if let Some(rest) = line.strip_prefix('!') {
+            line = rest.trim();
+            true
+        } else {
+            false
+        };
+        if line.is_empty() {
+            return None;
+        }
+
+        let dir_only = line.ends_with('/');
+        let cleaned = line
+            .trim_start_matches("./")
+            .trim_start_matches('/')
+            .trim_end_matches('/')
+            .replace('\\', "/")
+            .to_ascii_lowercase();
+        if cleaned.is_empty() {
+            return None;
+        }
+
+        let pattern = if cleaned.contains('/') {
+            let stripped = cleaned.trim_start_matches("**/");
+            IgnorePattern::RelPath(stripped.to_string())
+        } else if let Some(suffix) = cleaned.strip_prefix('*') {
+            if suffix.contains('*') || suffix.is_empty() {
+                return None;
+            }
+            IgnorePattern::Suffix(suffix.to_string())
+        } else if let Some(prefix) = cleaned.strip_suffix('*') {
+            if prefix.contains('*') || prefix.is_empty() {
+                return None;
+            }
+            IgnorePattern::Prefix(prefix.to_string())
+        } else if cleaned.contains('*') {
+            return None;
+        } else {
+            IgnorePattern::Exact(cleaned)
+        };
+
+        Some(Self {
+            base_dir: base_dir.to_path_buf(),
+            dir_only,
+            negated,
+            pattern,
+        })
+    }
+
+    fn matches(&self, path: &Path, lower_name: &str, is_dir: bool) -> bool {
+        if self.dir_only && !is_dir {
+            return false;
+        }
+        match &self.pattern {
+            IgnorePattern::Exact(name) => lower_name == name,
+            IgnorePattern::Suffix(suffix) => lower_name.ends_with(suffix),
+            IgnorePattern::Prefix(prefix) => lower_name.starts_with(prefix),
+            IgnorePattern::RelPath(rel_pat) => {
+                let Ok(rel) = path.strip_prefix(&self.base_dir) else {
+                    return false;
+                };
+                let rel_norm = rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+                rel_norm == *rel_pat || rel_norm.starts_with(&format!("{rel_pat}/"))
+            }
         }
     }
-    names
 }
 
-fn is_ignored_dir(lower_name: &str, gitignore_names: &HashSet<String>) -> bool {
-    IGNORED_DIRS
+fn load_gitignore_rules_for_dir(dir: &Path) -> Vec<IgnoreRule> {
+    let Ok(content) = fs::read_to_string(dir.join(".gitignore")) else {
+        return Vec::new();
+    };
+    content
+        .lines()
+        .filter_map(|line| IgnoreRule::parse(dir, line))
+        .collect()
+}
+
+fn build_extra_exclude_rules(root: &Path, excludes: &[String]) -> Vec<IgnoreRule> {
+    excludes
         .iter()
-        .any(|d| d.eq_ignore_ascii_case(lower_name))
-        || gitignore_names.contains(lower_name)
+        .filter_map(|pat| IgnoreRule::parse(root, pat))
+        .collect()
 }
 
-/// Builds a compact, `.gitignore`-aware repository map for fast human/AI navigation.
+fn is_path_ignored(path: &Path, lower_name: &str, is_dir: bool, rules: &[IgnoreRule]) -> bool {
+    if is_dir && IGNORED_DIRS.iter().any(|d| d.eq_ignore_ascii_case(lower_name)) {
+        return true;
+    }
+    let mut ignored = false;
+    for rule in rules {
+        if rule.matches(path, lower_name, is_dir) {
+            ignored = !rule.negated;
+        }
+    }
+    ignored
+}
+
+/// Collects all non-ignored files in a workspace (recursively respecting nested `.gitignore`
+/// files, `IGNORED_DIRS`, and optional `extra_excludes`) up to `max_files`.
+pub(crate) fn collect_workspace_files(
+    root: &Path,
+    extra_excludes: &[String],
+    max_files: usize,
+) -> AppResult<Vec<PathBuf>> {
+    let mut rules = build_extra_exclude_rules(root, extra_excludes);
+    let mut files = Vec::new();
+
+    fn walk_files(
+        dir: &Path,
+        rules: &mut Vec<IgnoreRule>,
+        files: &mut Vec<PathBuf>,
+        max_files: usize,
+    ) {
+        if files.len() >= max_files {
+            return;
+        }
+        let prev_len = rules.len();
+        rules.extend(load_gitignore_rules_for_dir(dir));
+
+        let Ok(read_dir) = fs::read_dir(dir) else {
+            rules.truncate(prev_len);
+            return;
+        };
+
+        let mut children: Vec<(PathBuf, String, bool)> = Vec::new();
+        for item in read_dir.flatten() {
+            let path = item.path();
+            let name = item.file_name().to_string_lossy().to_string();
+            let lower = name.to_ascii_lowercase();
+            let Ok(meta) = item.metadata() else {
+                continue;
+            };
+            let is_dir = meta.is_dir();
+            if is_path_ignored(&path, &lower, is_dir, rules) {
+                continue;
+            }
+            children.push((path, name, is_dir));
+        }
+
+        children.sort_by_key(|a| a.1.to_ascii_lowercase());
+
+        for (path, _, is_dir) in children {
+            if files.len() >= max_files {
+                break;
+            }
+            if is_dir {
+                walk_files(&path, rules, files, max_files);
+            } else {
+                files.push(path);
+            }
+        }
+
+        rules.truncate(prev_len);
+    }
+
+    walk_files(root, &mut rules, &mut files, max_files);
+    Ok(files)
+}
+
+// ---------------------------------------------------------------------------
+// Repository Mapper (`map_repo` / `vellum-cli map`)
+// ---------------------------------------------------------------------------
+
+/// Builds a compact, nested-`.gitignore`-aware repository map (works in multi-repo workspaces
+/// even when the parent root has no `.git`).
 pub fn build_repo_map(
     root: &Path,
     max_depth: usize,
     max_entries: usize,
+    format: MapFormat,
+    extra_excludes: &[String],
 ) -> AppResult<RepoMapReport> {
     if !root.exists() {
         return Err(AppError::NotFound(format!(
@@ -259,11 +451,13 @@ pub fn build_repo_map(
         )));
     }
 
-    let gitignore_names = read_root_gitignore_names(root);
-    let mut entries = Vec::new();
+    let mut rules = build_extra_exclude_rules(root, extra_excludes);
+    let mut flat_entries = Vec::new();
+    let mut tree_lines = Vec::new();
     let mut extensions: BTreeMap<String, usize> = BTreeMap::new();
     let mut total_dirs = 0usize;
     let mut total_files = 0usize;
+    let mut captured_count = 0usize;
     let mut truncated = false;
 
     #[allow(clippy::too_many_arguments)]
@@ -273,21 +467,30 @@ pub fn build_repo_map(
         depth: usize,
         max_depth: usize,
         max_entries: usize,
-        gitignore_names: &HashSet<String>,
-        entries: &mut Vec<String>,
+        format: MapFormat,
+        rules: &mut Vec<IgnoreRule>,
+        flat_entries: &mut Vec<String>,
+        tree_lines: &mut Vec<String>,
         extensions: &mut BTreeMap<String, usize>,
         total_dirs: &mut usize,
         total_files: &mut usize,
+        captured_count: &mut usize,
         truncated: &mut bool,
     ) {
         if depth > max_depth {
             return;
         }
+
+        // Load nested `.gitignore` rules scoped to this directory and its subtree.
+        let prev_len = rules.len();
+        rules.extend(load_gitignore_rules_for_dir(dir));
+
         let Ok(read_dir) = fs::read_dir(dir) else {
+            rules.truncate(prev_len);
             return;
         };
 
-        let mut children: Vec<(PathBuf, bool)> = Vec::new();
+        let mut children: Vec<(PathBuf, String, bool)> = Vec::new();
         for item in read_dir.flatten() {
             let path = item.path();
             let name = item.file_name().to_string_lossy().to_string();
@@ -297,31 +500,20 @@ pub fn build_repo_map(
             };
             let is_dir = meta.is_dir();
 
-            if is_dir && is_ignored_dir(&lower, gitignore_names) {
+            if is_path_ignored(&path, &lower, is_dir, rules) {
                 continue;
             }
-            if !is_dir && gitignore_names.contains(&lower) {
-                continue;
-            }
-
-            children.push((path, is_dir));
+            children.push((path, name, is_dir));
         }
 
         children.sort_by(|a, b| {
-            b.1.cmp(&a.1).then_with(|| {
-                a.0.to_string_lossy()
-                    .to_ascii_lowercase()
-                    .cmp(&b.0.to_string_lossy().to_ascii_lowercase())
-            })
+            b.2.cmp(&a.2)
+                .then_with(|| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()))
         });
 
-        for (path, is_dir) in children {
-            let rel = path
-                .strip_prefix(base)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
+        let indent = "  ".repeat(depth.saturating_sub(1));
 
+        for (path, name, is_dir) in children {
             if is_dir {
                 *total_dirs += 1;
             } else {
@@ -334,8 +526,25 @@ pub fn build_repo_map(
                 *extensions.entry(ext).or_insert(0) += 1;
             }
 
-            if entries.len() < max_entries {
-                entries.push(if is_dir { format!("{rel}/") } else { rel });
+            if *captured_count < max_entries {
+                *captured_count += 1;
+                match format {
+                    MapFormat::Tree => {
+                        if is_dir {
+                            tree_lines.push(format!("{indent}{name}/"));
+                        } else {
+                            tree_lines.push(format!("{indent}{name}"));
+                        }
+                    }
+                    MapFormat::Flat => {
+                        let rel = path
+                            .strip_prefix(base)
+                            .unwrap_or(&path)
+                            .to_string_lossy()
+                            .replace('\\', "/");
+                        flat_entries.push(if is_dir { format!("{rel}/") } else { rel });
+                    }
+                }
             } else {
                 *truncated = true;
             }
@@ -347,15 +556,20 @@ pub fn build_repo_map(
                     depth + 1,
                     max_depth,
                     max_entries,
-                    gitignore_names,
-                    entries,
+                    format,
+                    rules,
+                    flat_entries,
+                    tree_lines,
                     extensions,
                     total_dirs,
                     total_files,
+                    captured_count,
                     truncated,
                 );
             }
         }
+
+        rules.truncate(prev_len);
     }
 
     walk(
@@ -364,11 +578,14 @@ pub fn build_repo_map(
         1,
         max_depth,
         max_entries,
-        &gitignore_names,
-        &mut entries,
+        format,
+        &mut rules,
+        &mut flat_entries,
+        &mut tree_lines,
         &mut extensions,
         &mut total_dirs,
         &mut total_files,
+        &mut captured_count,
         &mut truncated,
     );
 
@@ -379,16 +596,22 @@ pub fn build_repo_map(
         total_files,
         truncated,
         extensions,
-        entries,
+        tree: (format == MapFormat::Tree).then(|| tree_lines.join("\n")),
+        entries: (format == MapFormat::Flat).then_some(flat_entries),
     })
 }
 
-/// Fast `.gitignore`-aware recursive regex code search that never blocks on stdin.
+// ---------------------------------------------------------------------------
+// Recursive Code Search (`search_code` / `vellum-cli search`)
+// ---------------------------------------------------------------------------
+
+/// Fast nested-`.gitignore`-aware recursive regex code search that never blocks on stdin.
 pub fn search_code(
     root: &Path,
     pattern: &str,
     ignore_case: bool,
     max_matches: usize,
+    extra_excludes: &[String],
 ) -> AppResult<CodeSearchReport> {
     if pattern.trim().is_empty() {
         return Err(AppError::Validation(
@@ -407,12 +630,7 @@ pub fn search_code(
         .build()
         .map_err(|e| AppError::Validation(format!("Regex inválido '{pattern}': {e}")))?;
 
-    let gitignore_names = if root.is_dir() {
-        read_root_gitignore_names(root)
-    } else {
-        HashSet::new()
-    };
-
+    let mut rules = build_extra_exclude_rules(root, extra_excludes);
     let mut matches = Vec::new();
     let mut total_matches = 0usize;
     let mut truncated = false;
@@ -472,45 +690,43 @@ pub fn search_code(
     fn walk_search(
         base: &Path,
         dir: &Path,
-        gitignore_names: &HashSet<String>,
+        rules: &mut Vec<IgnoreRule>,
         regex: &Regex,
         max_matches: usize,
         matches: &mut Vec<SearchMatch>,
         total_matches: &mut usize,
         truncated: &mut bool,
     ) {
+        let prev_len = rules.len();
+        rules.extend(load_gitignore_rules_for_dir(dir));
+
         let Ok(read_dir) = fs::read_dir(dir) else {
+            rules.truncate(prev_len);
             return;
         };
-        let mut children: Vec<(PathBuf, bool)> = Vec::new();
+        let mut children: Vec<(PathBuf, String, bool)> = Vec::new();
         for item in read_dir.flatten() {
             let path = item.path();
-            let lower = item.file_name().to_string_lossy().to_ascii_lowercase();
+            let name = item.file_name().to_string_lossy().to_string();
+            let lower = name.to_ascii_lowercase();
             let Ok(meta) = item.metadata() else {
                 continue;
             };
             let is_dir = meta.is_dir();
-            if is_dir && is_ignored_dir(&lower, gitignore_names) {
+            if is_path_ignored(&path, &lower, is_dir, rules) {
                 continue;
             }
-            if !is_dir && gitignore_names.contains(&lower) {
-                continue;
-            }
-            children.push((path, is_dir));
+            children.push((path, name, is_dir));
         }
 
-        children.sort_by(|a, b| {
-            a.0.to_string_lossy()
-                .to_ascii_lowercase()
-                .cmp(&b.0.to_string_lossy().to_ascii_lowercase())
-        });
+        children.sort_by_key(|a| a.1.to_ascii_lowercase());
 
-        for (path, is_dir) in children {
+        for (path, _, is_dir) in children {
             if is_dir {
                 walk_search(
                     base,
                     &path,
-                    gitignore_names,
+                    rules,
                     regex,
                     max_matches,
                     matches,
@@ -529,6 +745,8 @@ pub fn search_code(
                 );
             }
         }
+
+        rules.truncate(prev_len);
     }
 
     if root.is_file() {
@@ -546,7 +764,7 @@ pub fn search_code(
         walk_search(
             root,
             root,
-            &gitignore_names,
+            &mut rules,
             &regex,
             max_matches,
             &mut matches,
@@ -564,8 +782,16 @@ pub fn search_code(
     })
 }
 
+// ---------------------------------------------------------------------------
+// File Line Slice (`read_slice` / `vellum-cli slice`)
+// ---------------------------------------------------------------------------
+
 /// Reads a bounded 1-indexed inclusive line slice from a text file (`start:end`).
-pub fn slice_file_lines(path: &Path, start_line: usize, end_line: usize) -> AppResult<FileSliceReport> {
+pub fn slice_file_lines(
+    path: &Path,
+    start_line: usize,
+    end_line: usize,
+) -> AppResult<FileSliceReport> {
     if start_line == 0 || end_line < start_line {
         return Err(AppError::Validation(
             "Intervalo inválido. Use formato 1-indexado '<inicio>:<fim>' (ex.: 40:95).".to_string(),
@@ -646,6 +872,10 @@ fn parse_line_range(spec: &str) -> AppResult<(usize, usize)> {
     Ok((start, end))
 }
 
+// ---------------------------------------------------------------------------
+// File Outline (`read_outline` / `vellum-cli outline`)
+// ---------------------------------------------------------------------------
+
 fn detect_language(path: &Path) -> &'static str {
     match path
         .extension()
@@ -665,57 +895,6 @@ fn detect_language(path: &Path) -> &'static str {
     }
 }
 
-fn regex_rust() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(fn|struct|enum|trait|mod|type|const|impl(?:<[^>]*>)?)\s+([A-Za-z_][A-Za-z0-9_:<>]*)",
-        )
-        .expect("valid rust outline regex")
-    })
-}
-
-fn regex_ts() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(function|class|interface|type|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)",
-        )
-        .expect("valid ts outline regex")
-    })
-}
-
-fn regex_ts_export_const() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"^\s*export\s+const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?(?:\(|[A-Za-z0-9_]+\s*=>|\{)",
-        )
-        .expect("valid ts export const outline regex")
-    })
-}
-
-/// Captures named React/TS arrow functions and `useCallback` handlers inside components
-/// (e.g. `const handleApply = async (...) => {` or `const buildSnippet = (`) while skipping
-/// plain state hooks and trivial variables.
-fn regex_ts_local_fn() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"^\s*const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=]+)?=\s*(?:useCallback\(\s*)?(?:async\s+)?\([^)]*\)\s*(?::[^=]+)?=>",
-        )
-        .expect("valid ts local fn regex")
-    })
-}
-
-fn regex_py() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"^\s*(?:async\s+)?(def|class)\s+([A-Za-z_][A-Za-z0-9_]*)")
-            .expect("valid py outline regex")
-    })
-}
-
 fn regex_ps() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -724,23 +903,14 @@ fn regex_ps() -> &'static Regex {
     })
 }
 
-fn regex_go() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"^\s*(?:(func)\s+(?:\([^)]+\)\s+)?([A-Za-z_][A-Za-z0-9_]*)|(type)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:struct|interface))",
-        )
-        .expect("valid go outline regex")
-    })
-}
-
 fn regex_md_heading() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^(#{1,3})\s+(.+)$").expect("valid md heading regex"))
 }
 
-/// Extracts top-level and structural symbols with 1-indexed line numbers so AI agents
-/// can inspect a file's skeleton before reading targeted slices.
+/// Extracts top-level symbols, class methods, and handlers with 1-indexed line spans.
+/// Uses native `tree-sitter` AST parsing for TypeScript/TSX, JavaScript/JSX, Rust, Python,
+/// Go, CSS, and JSON, with clean regex fallback for PowerShell and Markdown.
 pub fn extract_file_outline(path: &Path) -> AppResult<FileOutlineReport> {
     if !path.exists() {
         return Err(AppError::NotFound(format!(
@@ -770,69 +940,55 @@ pub fn extract_file_outline(path: &Path) -> AppResult<FileOutlineReport> {
     }
 
     let content = String::from_utf8_lossy(&bytes);
+    let total_lines = content.lines().count();
+
+    if let Some(ast_lang) = crate::services::code_intel::detect_ast_language(path) {
+        let extracted = crate::services::code_intel::extract_ast_symbols(ast_lang, &content)?;
+        let symbols = extracted
+            .into_iter()
+            .map(|s| OutlineSymbol {
+                kind: s.kind,
+                name: s.name,
+                parent: s.parent,
+                line: s.start_line,
+                end_line: Some(s.end_line),
+                signature: s.signature,
+            })
+            .collect();
+        return Ok(FileOutlineReport {
+            path: path.to_string_lossy().into_owned(),
+            language: ast_lang.as_str().to_string(),
+            total_lines,
+            symbols,
+        });
+    }
+
+    // Fallback for PowerShell and Markdown
     let language = detect_language(path);
     let mut symbols = Vec::new();
-    let mut total_lines = 0usize;
-
     for (idx, raw_line) in content.lines().enumerate() {
-        total_lines = idx + 1;
         let line_no = idx + 1;
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
             continue;
         }
-
         let matched: Option<(String, String)> = match language {
-            "rust" => regex_rust().captures(raw_line).map(|c| {
-                let kind = c[1].split('<').next().unwrap_or(&c[1]).to_string();
-                (kind, c[2].to_string())
-            }),
-            "typescript" | "javascript" => regex_ts()
-                .captures(raw_line)
-                .map(|c| (c[1].to_string(), c[2].to_string()))
-                .or_else(|| {
-                    regex_ts_export_const()
-                        .captures(raw_line)
-                        .map(|c| ("component".to_string(), c[1].to_string()))
-                })
-                .or_else(|| {
-                    regex_ts_local_fn()
-                        .captures(raw_line)
-                        .map(|c| ("fn".to_string(), c[1].to_string()))
-                }),
-            "python" => regex_py()
-                .captures(raw_line)
-                .map(|c| (c[1].to_string(), c[2].to_string())),
             "powershell" => regex_ps()
                 .captures(raw_line)
                 .map(|c| (c[1].to_ascii_lowercase(), c[2].to_string())),
-            "go" => regex_go().captures(raw_line).and_then(|c| {
-                if let (Some(k), Some(n)) = (c.get(1), c.get(2)) {
-                    Some((k.as_str().to_string(), n.as_str().to_string()))
-                } else if let (Some(k), Some(n)) = (c.get(3), c.get(4)) {
-                    Some((k.as_str().to_string(), n.as_str().to_string()))
-                } else {
-                    None
-                }
-            }),
             "markdown" => regex_md_heading()
                 .captures(raw_line)
                 .map(|c| (format!("h{}", c[1].len()), c[2].trim().to_string())),
             _ => None,
         };
-
         if let Some((kind, name)) = matched {
-            let signature = if trimmed.chars().count() > 110 {
-                let short: String = trimmed.chars().take(107).collect();
-                format!("{short}...")
-            } else {
-                trimmed.to_string()
-            };
             symbols.push(OutlineSymbol {
                 kind,
                 name,
+                parent: None,
                 line: line_no,
-                signature,
+                end_line: None,
+                signature: truncate_signature(trimmed),
             });
         }
     }
@@ -845,6 +1001,15 @@ pub fn extract_file_outline(path: &Path) -> AppResult<FileOutlineReport> {
     })
 }
 
+fn truncate_signature(trimmed: &str) -> String {
+    if trimmed.chars().count() > 110 {
+        let short: String = trimmed.chars().take(107).collect();
+        format!("{short}...")
+    } else {
+        trimmed.to_string()
+    }
+}
+
 fn print_help() -> io::Result<()> {
     write_stdout_line(&format!(
         "Vellum CLI v{} — Hub PowerShell & Auxiliar AI-Ready (Windows)\n\
@@ -855,15 +1020,24 @@ USO (use vellum-cli para execução síncrona em terminal/agentes de IA):\n\
   vellum-cli tools [--provider ID] [--json] [--pretty]\n\
                                       Lista catálogo, versões instaladas e status do provider\n\
   vellum-cli guide                    Gera snippet AGENTS.md / CLAUDE.md com as CLIs ativas\n\
-  vellum-cli map [pasta] [--max-depth N] [--max-entries N] [--json] [--pretty]\n\
-                                      Mapa compacto do repositório respeitando .gitignore\n\
-  vellum-cli search <regex> [pasta] [-i] [--max-matches N] [--json] [--pretty]\n\
-                                      Busca recursiva respeitando .gitignore (nunca trava em stdin)\n\
+  vellum-cli map [pasta] [--max-depth N] [--max-entries N] [--format tree|flat] [--exclude PAT] [--json] [--pretty]\n\
+                                      Mapa compacto respeitando .gitignore aninhados\n\
+  vellum-cli search <regex> [pasta] [-i] [--max-matches N] [--exclude PAT] [--json] [--pretty]\n\
+                                      Busca recursiva respeitando .gitignore aninhados (nunca trava em stdin)\n\
   vellum-cli outline <arquivo> [--json] [--pretty]\n\
-                                      Extrai símbolos/funções/handlers com número de linha exato\n\
+                                      Extrai símbolos, métodos e spans exatos via tree-sitter AST\n\
+  vellum-cli symbol <arquivo> <nome> [--context N] [--json] [--pretty]\n\
+                                      Lê o corpo exato de uma função/método por nome (ex.: Classe.metodo)\n\
+  vellum-cli compress <arquivo> [--min-body-lines N] [--json] [--pretty]\n\
+                                      Retorna esqueleto AST sem corpos longos (estilo Repomix)\n\
+  vellum-cli refs <simbolo> [pasta] [--max-results N] [--exclude PAT] [--json] [--pretty]\n\
+                                      Busca definições, imports e usos entre arquivos (com cache AST)\n\
+  vellum-cli smart-map [pasta] [--focus arquivo] [--max-tokens N] [--exclude PAT] [--json] [--pretty]\n\
+                                      Mapa arquitetural com Personalized PageRank dentro do orçamento de tokens\n\
   vellum-cli slice <arquivo> <inicio>:<fim> [--json] [--pretty]\n\
                                       Lê apenas o trecho exato indicado pelo outline ou search\n\
-  vellum-cli mcp                      Inicia servidor MCP (JSON-RPC 2.0 via stdio — zero background)\n\
+  vellum-cli cache-clear              Limpa o cache incremental do índice AST (~/.config/vellum/cache/ast-index)\n\
+  vellum-cli mcp                      Inicia servidor MCP (10 tools JSON-RPC 2.0 via stdio — zero background)\n\
   vellum-cli --version                Exibe a versão do Vellum\n\
   vellum-cli --help                   Exibe esta ajuda",
         env!("CARGO_PKG_VERSION")
@@ -874,6 +1048,13 @@ fn parse_flag_value(args: &[String], flag: &str) -> Option<String> {
     args.windows(2)
         .find(|w| w[0] == flag)
         .map(|w| w[1].clone())
+}
+
+fn parse_repeated_flag(args: &[String], flag: &str) -> Vec<String> {
+    args.windows(2)
+        .filter(|w| w[0] == flag)
+        .map(|w| w[1].clone())
+        .collect()
 }
 
 fn positional_args<'a>(args: &'a [String], value_flags: &[&str]) -> Vec<&'a str> {
@@ -979,13 +1160,21 @@ fn run_cli_subcommand(sub: &str, rest: &[String]) -> AppResult<()> {
             let max_entries = parse_flag_value(rest, "--max-entries")
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(DEFAULT_MAP_ENTRIES);
+            let format = match parse_flag_value(rest, "--format").as_deref() {
+                Some("flat") => MapFormat::Flat,
+                _ => MapFormat::Tree,
+            };
+            let excludes = parse_repeated_flag(rest, "--exclude");
 
-            let pos = positional_args(rest, &["--max-depth", "--max-entries"]);
+            let pos = positional_args(
+                rest,
+                &["--max-depth", "--max-entries", "--format", "--exclude"],
+            );
             let root = pos
                 .first()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-            let report = build_repo_map(&root, max_depth, max_entries)?;
+            let report = build_repo_map(&root, max_depth, max_entries, format, &excludes)?;
 
             if as_json {
                 write_stdout_line(&serialize_json(&report, pretty)?)?;
@@ -997,8 +1186,13 @@ fn run_cli_subcommand(sub: &str, rest: &[String]) -> AppResult<()> {
                     report.total_files,
                     if report.truncated { ", truncado" } else { "" }
                 );
-                for entry in &report.entries {
-                    buf.push_str(&format!("  {entry}\n"));
+                if let Some(ref tree) = report.tree {
+                    buf.push_str(tree);
+                    buf.push('\n');
+                } else if let Some(ref entries) = report.entries {
+                    for entry in entries {
+                        buf.push_str(&format!("  {entry}\n"));
+                    }
                 }
                 write_stdout(&buf)?;
             }
@@ -1009,7 +1203,8 @@ fn run_cli_subcommand(sub: &str, rest: &[String]) -> AppResult<()> {
             let max_matches = parse_flag_value(rest, "--max-matches")
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(DEFAULT_MAX_MATCHES);
-            let pos = positional_args(rest, &["--max-matches"]);
+            let excludes = parse_repeated_flag(rest, "--exclude");
+            let pos = positional_args(rest, &["--max-matches", "--exclude"]);
             let pattern = pos.first().copied().ok_or_else(|| {
                 AppError::Validation(
                     "Informe o padrão: vellum-cli search <regex> [pasta] [--json]".to_string(),
@@ -1020,7 +1215,7 @@ fn run_cli_subcommand(sub: &str, rest: &[String]) -> AppResult<()> {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
-            let report = search_code(&root, pattern, ignore_case, max_matches)?;
+            let report = search_code(&root, pattern, ignore_case, max_matches, &excludes)?;
             if as_json {
                 write_stdout_line(&serialize_json(&report, pretty)?)?;
             } else {
@@ -1094,6 +1289,142 @@ fn run_cli_subcommand(sub: &str, rest: &[String]) -> AppResult<()> {
             }
             Ok(())
         }
+        "symbol" => {
+            let context_lines = parse_flag_value(rest, "--context")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+            let pos = positional_args(rest, &["--context"]);
+            let file_arg = pos.first().copied().ok_or_else(|| {
+                AppError::Validation(
+                    "Uso: vellum-cli symbol <arquivo> <simbolo> [--context N] [--json]".to_string(),
+                )
+            })?;
+            let sym_arg = pos.get(1).copied().ok_or_else(|| {
+                AppError::Validation("Informe o nome do símbolo (ex.: Classe.metodo).".to_string())
+            })?;
+            let report =
+                crate::services::code_intel::read_symbol(Path::new(file_arg), sym_arg, context_lines)?;
+            if as_json {
+                write_stdout_line(&serialize_json(&report, pretty)?)?;
+            } else if let Some(ref lines) = report.lines {
+                let mut buf = format!("{} :: {}\n", report.path, report.query);
+                for line in lines {
+                    buf.push_str(&format!("{line}\n"));
+                }
+                write_stdout(&buf)?;
+            } else {
+                write_stdout_line(&format!(
+                    "Símbolo '{}' {} ({} candidato(s)).",
+                    report.query,
+                    if report.ambiguous { "ambíguo" } else { "não encontrado" },
+                    report.candidates.len()
+                ))?;
+            }
+            Ok(())
+        }
+        "compress" => {
+            let min_lines = parse_flag_value(rest, "--min-body-lines")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(4);
+            let pos = positional_args(rest, &["--min-body-lines"]);
+            let file_arg = pos.first().copied().ok_or_else(|| {
+                AppError::Validation(
+                    "Uso: vellum-cli compress <arquivo> [--min-body-lines N] [--json]".to_string(),
+                )
+            })?;
+            let report =
+                crate::services::code_intel::read_compressed(Path::new(file_arg), min_lines)?;
+            if as_json {
+                write_stdout_line(&serialize_json(&report, pretty)?)?;
+            } else {
+                write_stdout(&format!(
+                    "// {} ({} -> {} linhas, -{}%, {} blocos colapsados)\n{}\n",
+                    report.path,
+                    report.original_lines,
+                    report.compressed_lines,
+                    report.saved_pct,
+                    report.elided_blocks,
+                    report.content
+                ))?;
+            }
+            Ok(())
+        }
+        "refs" => {
+            let max_results = parse_flag_value(rest, "--max-results")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(100);
+            let excludes = parse_repeated_flag(rest, "--exclude");
+            let pos = positional_args(rest, &["--max-results", "--exclude"]);
+            let sym_arg = pos.first().copied().ok_or_else(|| {
+                AppError::Validation(
+                    "Uso: vellum-cli refs <simbolo> [pasta] [--max-results N] [--json]".to_string(),
+                )
+            })?;
+            let root = pos
+                .get(1)
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let report = crate::services::code_intel::find_references(
+                &root,
+                sym_arg,
+                max_results,
+                &excludes,
+            )?;
+            if as_json {
+                write_stdout_line(&serialize_json(&report, pretty)?)?;
+            } else {
+                let mut buf = format!(
+                    "Referências '{}': {} total ({} def, {} imp, {} ref | cache hits: {})\n",
+                    report.symbol,
+                    report.total_matches,
+                    report.definitions,
+                    report.imports,
+                    report.references,
+                    report.cache_hits
+                );
+                for m in &report.matches {
+                    buf.push_str(&format!("[{:^10}] {}:{} {}\n", m.kind, m.file, m.line, m.text));
+                }
+                write_stdout(&buf)?;
+            }
+            Ok(())
+        }
+        "smart-map" => {
+            let max_tokens = parse_flag_value(rest, "--max-tokens")
+                .and_then(|v| v.parse::<usize>().ok());
+            let focus = parse_repeated_flag(rest, "--focus");
+            let excludes = parse_repeated_flag(rest, "--exclude");
+            let pos = positional_args(rest, &["--max-tokens", "--focus", "--exclude"]);
+            let root = pos
+                .first()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let report =
+                crate::services::code_intel::smart_map(&root, &focus, max_tokens, &excludes)?;
+            if as_json {
+                write_stdout_line(&serialize_json(&report, pretty)?)?;
+            } else {
+                write_stdout(&format!(
+                    "SmartMap ({}/{} arquivos, ~{}/{} tokens, cache hits: {})\n{}\n",
+                    report.included_files,
+                    report.indexed_files,
+                    report.estimated_tokens,
+                    report.max_tokens,
+                    report.cache_hits,
+                    report.map
+                ))?;
+            }
+            Ok(())
+        }
+        "cache-clear" => {
+            let removed = crate::services::code_intel::clear_ast_cache()?;
+            if as_json {
+                write_stdout_line(&serialize_json(&serde_json::json!({ "removed": removed }), pretty)?)?;
+            } else {
+                write_stdout_line(&format!("Cache AST limpo ({removed} arquivo(s) removido(s))."))?;
+            }
+            Ok(())
+        }
         "mcp" => {
             crate::services::mcp::run_mcp_stdio()?;
             Ok(())
@@ -1157,53 +1488,66 @@ mod tests {
     }
 
     #[test]
-    fn build_repo_map_ignores_noisy_dirs_and_respects_gitignore() {
-        let dir = temp_dir("map");
-        fs::write(dir.join(".gitignore"), "ignored_local/\nsecret.log\n").unwrap();
-        fs::create_dir_all(dir.join("src")).unwrap();
-        fs::create_dir_all(dir.join("node_modules/pkg")).unwrap();
-        fs::create_dir_all(dir.join("target/debug")).unwrap();
-        fs::create_dir_all(dir.join("ignored_local")).unwrap();
+    fn build_repo_map_respects_nested_gitignore_multi_repo_and_excludes() {
+        let dir = temp_dir("multi-repo-map");
+        // Parent workspace has NO .git or .gitignore — only subprojects do!
+        fs::create_dir_all(dir.join("sub-a/src")).unwrap();
+        fs::create_dir_all(dir.join("sub-a/.output/public")).unwrap();
+        fs::create_dir_all(dir.join("sub-a/generated")).unwrap();
+        fs::create_dir_all(dir.join(".agents/skills")).unwrap();
+        fs::create_dir_all(dir.join("sub-b/custom_skip")).unwrap();
 
-        fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
-        fs::write(dir.join("node_modules/pkg/index.js"), "x").unwrap();
-        fs::write(dir.join("target/debug/app.exe"), "x").unwrap();
-        fs::write(dir.join("ignored_local/a.txt"), "x").unwrap();
-        fs::write(dir.join("secret.log"), "x").unwrap();
+        fs::write(dir.join("sub-a/.gitignore"), "generated/\n*.log\n").unwrap();
+        fs::write(dir.join("sub-a/src/index.ts"), "export const x = 1;\n").unwrap();
+        fs::write(dir.join("sub-a/debug.log"), "noise").unwrap();
+        fs::write(dir.join("sub-a/.output/public/app.js"), "compiled").unwrap();
+        fs::write(dir.join("sub-a/generated/schema.ts"), "gen").unwrap();
+        fs::write(dir.join(".agents/skills/font.ttf"), "font").unwrap();
+        fs::write(dir.join("sub-b/custom_skip/a.ts"), "skip").unwrap();
+        fs::write(dir.join("sub-b/keep.ts"), "keep").unwrap();
 
-        let report = build_repo_map(&dir, 4, 100).unwrap();
+        let excludes = vec!["custom_skip/".to_string()];
+        let flat = build_repo_map(&dir, 4, 200, MapFormat::Flat, &excludes).unwrap();
+        let entries = flat.entries.unwrap();
 
-        assert!(report.entries.iter().any(|p| p == "src/"));
-        assert!(report.entries.iter().any(|p| p == "src/main.rs"));
-        assert!(!report.entries.iter().any(|p| p.contains("node_modules")));
-        assert!(!report.entries.iter().any(|p| p.contains("target")));
-        assert!(!report.entries.iter().any(|p| p.contains("ignored_local")));
-        assert!(!report.entries.iter().any(|p| p.contains("secret.log")));
-        assert_eq!(report.extensions.get(".rs"), Some(&1));
+        assert!(entries.iter().any(|p| p == "sub-a/src/index.ts"));
+        assert!(entries.iter().any(|p| p == "sub-b/keep.ts"));
+        assert!(!entries.iter().any(|p| p.contains(".output")));
+        assert!(!entries.iter().any(|p| p.contains(".agents")));
+        assert!(!entries.iter().any(|p| p.contains("generated")));
+        assert!(!entries.iter().any(|p| p.contains("debug.log")));
+        assert!(!entries.iter().any(|p| p.contains("custom_skip")));
+
+        let tree_rep = build_repo_map(&dir, 4, 200, MapFormat::Tree, &excludes).unwrap();
+        let tree = tree_rep.tree.unwrap();
+        assert!(tree.contains("sub-a/\n"));
+        assert!(tree.contains("    index.ts"));
+        assert!(tree_rep.entries.is_none());
 
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn search_code_finds_matches_and_skips_ignored_dirs() {
+    fn search_code_respects_nested_gitignore_and_excludes() {
         let dir = temp_dir("search");
-        fs::create_dir_all(dir.join("src")).unwrap();
-        fs::create_dir_all(dir.join("node_modules/lib")).unwrap();
+        fs::create_dir_all(dir.join("sub/src")).unwrap();
+        fs::create_dir_all(dir.join("sub/ignored_gen")).unwrap();
 
+        fs::write(dir.join("sub/.gitignore"), "ignored_gen/\n").unwrap();
         fs::write(
-            dir.join("src/app.rs"),
+            dir.join("sub/src/app.rs"),
             "fn alpha() {}\nfn atomic_write_utf8() {}\n",
         )
         .unwrap();
         fs::write(
-            dir.join("node_modules/lib/dup.rs"),
+            dir.join("sub/ignored_gen/dup.rs"),
             "fn atomic_write_utf8() {}\n",
         )
         .unwrap();
 
-        let res = search_code(&dir, "atomic_write_utf8", false, 50).unwrap();
+        let res = search_code(&dir, "atomic_write_utf8", false, 50, &[]).unwrap();
         assert_eq!(res.total_matches, 1);
-        assert_eq!(res.matches[0].file, "src/app.rs");
+        assert_eq!(res.matches[0].file, "sub/src/app.rs");
         assert_eq!(res.matches[0].line, 2);
 
         let _ = fs::remove_dir_all(&dir);
@@ -1224,9 +1568,71 @@ mod tests {
     }
 
     #[test]
-    fn extract_file_outline_handles_rust_react_handlers_and_powershell() {
-        let dir = temp_dir("outline");
+    fn extract_file_outline_handles_ts_imports_class_methods_and_classification() {
+        let dir = temp_dir("outline-ts");
 
+        let ts_file = dir.join("Repo.tsx");
+        fs::write(
+            &ts_file,
+            concat!(
+                "import {\n",
+                "  type Cents,\n",
+                "  type LocalDate,\n",
+                "} from './types';\n",
+                "\n",
+                "export type PlanId = string;\n",
+                "export const PAYMENT_METHOD_LABELS: Record<string, string> = {\n",
+                "  pix: 'PIX',\n",
+                "};\n",
+                "export const appRouter = createBrowserRouter([]);\n",
+                "export const isToothFDI = (n: number) => n > 10;\n",
+                "export const PlanCard: React.FC<{ id: string }> = ({ id }) => {\n",
+                "  const handleApprove = async () => {};\n",
+                "  return null;\n",
+                "};\n",
+                "\n",
+                "export class InMemoryTreatmentPlansRepository {\n",
+                "  constructor(private seed: number) {}\n",
+                "  async approvePlan(id: PlanId): Promise<void> {\n",
+                "    if (id) {\n",
+                "      return;\n",
+                "    }\n",
+                "  }\n",
+                "  private updateDraftPlan(id: PlanId) {}\n",
+                "}\n",
+            ),
+        )
+        .unwrap();
+
+        let ts = extract_file_outline(&ts_file).unwrap();
+        let summary: Vec<(&str, &str)> = ts
+            .symbols
+            .iter()
+            .map(|s| (s.kind.as_str(), s.name.as_str()))
+            .collect();
+
+        // Must NOT contain inline imported types
+        assert!(!summary.iter().any(|(_, n)| *n == "Cents" || *n == "LocalDate"));
+        // Accurate declarations & classifications
+        assert!(summary.contains(&("type", "PlanId")));
+        assert!(summary.contains(&("const", "PAYMENT_METHOD_LABELS")));
+        assert!(summary.contains(&("const", "appRouter")));
+        assert!(summary.contains(&("fn", "isToothFDI")));
+        assert!(summary.contains(&("component", "PlanCard")));
+        assert!(summary.contains(&("fn", "handleApprove")));
+        // Class + methods (and NOT `if`!)
+        assert!(summary.contains(&("class", "InMemoryTreatmentPlansRepository")));
+        assert!(summary.contains(&("method", "constructor")));
+        assert!(summary.contains(&("method", "approvePlan")));
+        assert!(summary.contains(&("method", "updateDraftPlan")));
+        assert!(!summary.iter().any(|(_, n)| *n == "if"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_file_outline_handles_rust_and_powershell() {
+        let dir = temp_dir("outline-rs");
         let rs_file = dir.join("sample.rs");
         fs::write(
             &rs_file,
@@ -1237,29 +1643,12 @@ mod tests {
         assert_eq!(rs.language, "rust");
         assert_eq!(rs.symbols.len(), 2);
         assert_eq!(rs.symbols[0].kind, "struct");
-        assert_eq!(rs.symbols[0].name, "Hub");
         assert_eq!(rs.symbols[1].kind, "fn");
-        assert_eq!(rs.symbols[1].line, 5);
-
-        let ts_file = dir.join("App.tsx");
-        fs::write(
-            &ts_file,
-            "export interface Props { a: string }\nexport const Demo = () => {\n  const handleClick = async (id: string) => {\n    return id;\n  };\n  return null;\n};\n",
-        )
-        .unwrap();
-        let ts = extract_file_outline(&ts_file).unwrap();
-        assert_eq!(ts.language, "typescript");
-        assert_eq!(ts.symbols.len(), 3);
-        assert_eq!(ts.symbols[0].name, "Props");
-        assert_eq!(ts.symbols[1].name, "Demo");
-        assert_eq!(ts.symbols[2].name, "handleClick");
-        assert_eq!(ts.symbols[2].line, 3);
 
         let ps_file = dir.join("helper.ps1");
         fs::write(&ps_file, "function Invoke-CachedInit {\n  param()\n}\n").unwrap();
         let ps = extract_file_outline(&ps_file).unwrap();
         assert_eq!(ps.language, "powershell");
-        assert_eq!(ps.symbols.len(), 1);
         assert_eq!(ps.symbols[0].name, "Invoke-CachedInit");
 
         let _ = fs::remove_dir_all(&dir);

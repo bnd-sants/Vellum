@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ApplyReport,
+  AstCacheStats,
   BootTimingReport,
   EnvironmentDiagnostics,
   ExternalToolInfo,
@@ -130,4 +131,6 @@ export const tauriApi = {
   measureBootTime: () => call<BootTimingReport>("measure_boot_time"),
   getAiAgentGuide: () => call<string>("get_ai_agent_guide"),
   getCliExecutablePath: () => call<string>("get_cli_executable_path"),
+  getAstCacheStats: () => call<AstCacheStats>("get_ast_cache_stats"),
+  clearAstCache: () => call<number>("clear_ast_cache"),
 };

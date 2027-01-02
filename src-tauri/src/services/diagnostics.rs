@@ -12,7 +12,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Core binaries expected by AI coding agents in non-interactive Windows shells (`pwsh -NoProfile`).
 pub const AI_AGENT_BINARIES: &[&str] = &[
-    "rg", "fd", "jq", "yq", "sg", "tokei", "eza", "bat", "delta", "git", "gh",
+    "rg", "fd", "jq", "yq", "ast-grep", "tokei", "eza", "bat", "delta", "git", "gh",
 ];
 
 /// Single environment check item displayed in the Diagnostics panel.
@@ -39,6 +39,7 @@ pub struct EnvironmentDiagnostics {
     pub ai_ready_binaries: Vec<String>,
     pub ai_missing_binaries: Vec<String>,
     pub utf8_output_ready: bool,
+    pub console_encoding: String,
 }
 
 fn expand_windows_env_vars(raw: &str) -> String {
@@ -115,6 +116,7 @@ struct ProbedEnv {
     live_machine_path: Option<String>,
     found_ai_bins: Vec<String>,
     utf8_output_ready: bool,
+    console_encoding: String,
 }
 
 /// Probes `pwsh` version, recommended modules, live User/Machine PATH from the Windows Registry,
@@ -157,6 +159,7 @@ fn probe_pwsh_and_live_path() -> ProbedEnv {
             live_machine_path: None,
             found_ai_bins: Vec::new(),
             utf8_output_ready: false,
+            console_encoding: "unknown".to_string(),
         };
     };
     if !output.status.success() {
@@ -167,6 +170,7 @@ fn probe_pwsh_and_live_path() -> ProbedEnv {
             live_machine_path: None,
             found_ai_bins: Vec::new(),
             utf8_output_ready: false,
+            console_encoding: "unknown".to_string(),
         };
     }
 
@@ -177,6 +181,7 @@ fn probe_pwsh_and_live_path() -> ProbedEnv {
     let mut live_machine_path = None;
     let mut found_ai_bins = Vec::new();
     let mut utf8_output_ready = false;
+    let mut console_encoding = "unknown".to_string();
 
     for line in stdout.lines() {
         if let Some(v) = line.strip_prefix("VER=") {
@@ -203,7 +208,11 @@ fn probe_pwsh_and_live_path() -> ProbedEnv {
                 .map(ToString::to_string)
                 .collect();
         } else if let Some(enc) = line.strip_prefix("UTF8=") {
-            utf8_output_ready = enc.trim().to_ascii_lowercase().contains("utf-8");
+            let trimmed = enc.trim();
+            if !trimmed.is_empty() {
+                console_encoding = trimmed.to_string();
+                utf8_output_ready = trimmed.to_ascii_lowercase().contains("utf-8");
+            }
         }
     }
 
@@ -214,6 +223,7 @@ fn probe_pwsh_and_live_path() -> ProbedEnv {
         live_machine_path,
         found_ai_bins,
         utf8_output_ready,
+        console_encoding,
     }
 }
 
@@ -227,7 +237,7 @@ pub fn generate_ai_agent_guide(diag: &EnvironmentDiagnostics) -> String {
     let descriptions: &[(&str, &str)] = &[
         ("rg", "`rg <pattern> [path]` — fast recursive code/regex search respecting `.gitignore`"),
         ("fd", "`fd <pattern> [path]` — fast file discovery respecting `.gitignore`"),
-        ("sg", "`sg --pattern '<ast>' [path]` — structural AST code search via `ast-grep`"),
+        ("ast-grep", "`ast-grep --pattern '<ast>' [path]` — structural AST code search"),
         ("jq", "`jq '<filter>' <file>` — extract JSON fields without reading huge payloads"),
         ("yq", "`yq '<filter>' <file>` — extract YAML/TOML/XML fields cleanly"),
         ("tokei", "`tokei [path]` — instant codebase language & line-count overview"),
@@ -260,13 +270,16 @@ pub fn generate_ai_agent_guide(diag: &EnvironmentDiagnostics) -> String {
         ));
     }
 
-    out.push_str("\n### Vellum Structured CLI Helpers (`vellum-cli`, compact JSON)\n");
-    out.push_str("- `vellum-cli map [path] --json` — compact `.gitignore`-aware repository tree and extension stats\n");
-    out.push_str("- `vellum-cli search <regex> [path] --json` — fast `.gitignore`-aware search (never hangs on stdin; if calling `rg` directly on Windows, always pass `.`)\n");
-    out.push_str("- `vellum-cli outline <file> --json` — extract functions, structs, components, and handlers with 1-indexed line numbers\n");
-    out.push_str("- `vellum-cli slice <file> <start>:<end> --json` — read only the targeted lines pointed by `outline`/`search`\n");
-    out.push_str("- `vellum-cli doctor --json` / `vellum-cli tools --json` — inspect Windows PATH, AI binaries, and installed versions\n");
-    out.push_str("- `vellum-cli mcp` — native MCP stdio server exposing `map_repo`, `search_code`, `read_outline`, `read_slice`, `env_health`, and `list_tools` (zero background daemon)\n");
+    out.push_str("\n### Vellum AST Code Intelligence (`vellum-cli` / 10 MCP tools)\n");
+    out.push_str("- `vellum-cli smart-map [path] --max-tokens 1500 --json` — Personalized PageRank architectural RepoMap (incremental AST cache)\n");
+    out.push_str("- `vellum-cli map [path] --json` — compact nested-`.gitignore`-aware directory tree\n");
+    out.push_str("- `vellum-cli refs <symbol> [path] --json` — cross-file definitions, imports, and call sites\n");
+    out.push_str("- `vellum-cli search <regex> [path] --json` — fast `.gitignore`-aware regex search (never hangs on stdin)\n");
+    out.push_str("- `vellum-cli outline <file> --json` — native `tree-sitter` AST symbols with `start_line..end_line` and parent class/impl\n");
+    out.push_str("- `vellum-cli symbol <file> <Class.method> --json` — read ONLY the exact body of a named symbol\n");
+    out.push_str("- `vellum-cli compress <file> --json` — AST skeleton preserving imports/types/signatures while eliding long bodies\n");
+    out.push_str("- `vellum-cli slice <file> <start>:<end> --json` — read targeted lines\n");
+    out.push_str("- `vellum-cli mcp` — native MCP stdio server exposing all 10 tools (`smart_map`, `map_repo`, `find_references`, `search_code`, `read_outline`, `read_symbol`, `read_compressed`, `read_slice`, `env_health`, `list_tools`)\n");
 
     out
 }
@@ -348,16 +361,24 @@ pub fn run_diagnostics(cfg: &VellumConfig) -> AppResult<EnvironmentDiagnostics> 
             "warning".to_string()
         },
         detail: if ai_missing_binaries.is_empty() {
-            format!(
-                "Todos os {} binários do Kit IA respondem fora do perfil (UTF-8: {}).",
-                ai_ready_binaries.len(),
-                if probed.utf8_output_ready { "sim" } else { "padrão" }
-            )
+            if probed.utf8_output_ready {
+                format!(
+                    "Todos os {} binários do Kit IA respondem fora do perfil (console UTF-8 ativo).",
+                    ai_ready_binaries.len()
+                )
+            } else {
+                format!(
+                    "Todos os {} binários do Kit IA respondem fora do perfil (console Windows padrão: {}; vellum-cli/MCP sempre emite UTF-8 puro).",
+                    ai_ready_binaries.len(),
+                    probed.console_encoding
+                )
+            }
         } else {
             format!(
-                "{}/{} binários prontos no PATH não-interativo. Opcionais ausentes: {}.",
+                "{}/{} binários prontos no PATH não-interativo (console: {}). Opcionais ausentes: {}.",
                 ai_ready_binaries.len(),
                 AI_AGENT_BINARIES.len(),
+                probed.console_encoding,
                 ai_missing_binaries.join(", ")
             )
         },
@@ -486,6 +507,7 @@ pub fn run_diagnostics(cfg: &VellumConfig) -> AppResult<EnvironmentDiagnostics> 
         ai_ready_binaries,
         ai_missing_binaries,
         utf8_output_ready: probed.utf8_output_ready,
+        console_encoding: probed.console_encoding,
     })
 }
 
@@ -526,7 +548,7 @@ mod tests {
         let found = vec!["rg".to_string(), "fd".to_string(), "JQ".to_string()];
         let (ready, missing) = partition_ai_binaries(&found);
         assert_eq!(ready, vec!["rg", "fd", "jq"]);
-        assert!(missing.contains(&"sg".to_string()));
+        assert!(missing.contains(&"ast-grep".to_string()));
         assert!(missing.contains(&"yq".to_string()));
 
         let diag = EnvironmentDiagnostics {
@@ -542,6 +564,7 @@ mod tests {
             ai_ready_binaries: ready,
             ai_missing_binaries: missing,
             utf8_output_ready: true,
+            console_encoding: "utf-8".to_string(),
         };
 
         let guide = generate_ai_agent_guide(&diag);

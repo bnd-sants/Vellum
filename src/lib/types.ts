@@ -259,6 +259,13 @@ export interface EnvironmentDiagnostics {
   ai_ready_binaries: string[];
   ai_missing_binaries: string[];
   utf8_output_ready: boolean;
+  console_encoding?: string;
+}
+
+export interface AstCacheStats {
+  cache_dir: string;
+  workspace_files: number;
+  total_bytes: number;
 }
 
 export type AppRoute =
