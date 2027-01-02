@@ -57,6 +57,8 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
   const [loadingGuide, setLoadingGuide] = useState(false);
   const [copiedGuide, setCopiedGuide] = useState(false);
   const [copiedCliCmd, setCopiedCliCmd] = useState<string | null>(null);
+  const [cliPath, setCliPath] = useState<string>("vellum-cli.exe");
+  const [copiedMcpConfig, setCopiedMcpConfig] = useState(false);
 
   const runScan = useCallback(async () => {
     setLoading(true);
@@ -72,6 +74,12 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
 
   useEffect(() => {
     void runScan();
+    void tauriApi
+      .getCliExecutablePath()
+      .then((p) => {
+        if (p) setCliPath(p);
+      })
+      .catch(() => {});
   }, [runScan]);
 
   const handleOpenBackups = async () => {
@@ -138,6 +146,34 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
       window.setTimeout(() => setCopiedCliCmd(null), 1500);
     } catch {
       onToast("error", "Não foi possível copiar o comando");
+    }
+  };
+
+  const mcpConfigJson = JSON.stringify(
+    {
+      mcpServers: {
+        vellum: {
+          command: cliPath,
+          args: ["mcp"],
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  const handleCopyMcpConfig = async () => {
+    try {
+      await navigator.clipboard.writeText(mcpConfigJson);
+      setCopiedMcpConfig(true);
+      window.setTimeout(() => setCopiedMcpConfig(false), 1800);
+      onToast(
+        "success",
+        "Configuração MCP copiada",
+        "Cole em Antigravity, Cursor, Claude Code ou VS Code para conectar as 6 tools do Vellum.",
+      );
+    } catch {
+      onToast("error", "Não foi possível copiar a configuração MCP");
     }
   };
 
@@ -423,6 +459,56 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({ onToast }) => 
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* Nível 3: Servidor MCP nativo (stdio) */}
+            <div className="pt-3 border-t border-border/70 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2 text-[12.5px] font-semibold text-text">
+                    <Bot className="w-3.5 h-3.5 text-accent" />
+                    <span>Servidor MCP Nativo (Nível 3 — JSON-RPC 2.0 via stdio)</span>
+                  </div>
+                  <p className="text-[11.5px] text-muted mt-0.5">
+                    Conecta diretamente em <strong>Antigravity</strong>, <strong>Cursor</strong>,{" "}
+                    <strong>Claude Code</strong> ou <strong>VS Code</strong> (inicia sob demanda e encerra com a sessão — zero processo em segundo plano).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyMcpConfig()}
+                  className="v-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] shrink-0"
+                >
+                  {copiedMcpConfig ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedMcpConfig ? "Copiado" : "Copiar config MCP"}</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  "map_repo",
+                  "search_code",
+                  "read_outline",
+                  "read_slice",
+                  "env_health",
+                  "list_tools",
+                ].map((tool) => (
+                  <span
+                    key={tool}
+                    className="v-tint-accent-2 border rounded-md px-2 py-0.5 font-mono text-[11px]"
+                  >
+                    {tool}
+                  </span>
+                ))}
+              </div>
+
+              <pre className="rounded-xl bg-canvas border border-border p-3 font-mono text-[11.5px] text-text overflow-x-auto leading-relaxed">
+                {mcpConfigJson}
+              </pre>
             </div>
           </section>
 

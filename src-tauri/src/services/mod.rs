@@ -3,6 +3,7 @@ pub mod config_store;
 pub mod diagnostics;
 pub mod diff_util;
 pub mod fs_util;
+pub mod mcp;
 pub mod profile_gen;
 pub mod profile_import;
 pub mod theme_apply;

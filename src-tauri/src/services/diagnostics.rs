@@ -266,6 +266,7 @@ pub fn generate_ai_agent_guide(diag: &EnvironmentDiagnostics) -> String {
     out.push_str("- `vellum-cli outline <file> --json` — extract functions, structs, components, and handlers with 1-indexed line numbers\n");
     out.push_str("- `vellum-cli slice <file> <start>:<end> --json` — read only the targeted lines pointed by `outline`/`search`\n");
     out.push_str("- `vellum-cli doctor --json` / `vellum-cli tools --json` — inspect Windows PATH, AI binaries, and installed versions\n");
+    out.push_str("- `vellum-cli mcp` — native MCP stdio server exposing `map_repo`, `search_code`, `read_outline`, `read_slice`, `env_health`, and `list_tools` (zero background daemon)\n");
 
     out
 }
